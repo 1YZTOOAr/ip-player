@@ -7,6 +7,7 @@
 
 import { t } from './i18n.js';
 import { ensureUrl } from './proxy.js';
+import { listBouquets, fetchBoxEpg } from './openwebif.js';
 
 const DB_NAME = 'ip_player_epg';
 const DB_VERSION = 1;
@@ -17,6 +18,7 @@ const STORE_CHANNELS = 'channels';
 /** Estado del EPG en memoria para acceso síncrono ultra-rápido */
 let memoryEpg = {
   url: '',
+  urls: [],
   name: '',
   updatedAt: '',
   channels: new Map(), // id -> { id, names: [], icon: '' }
@@ -264,6 +266,75 @@ export function matchChannel(channel) {
 }
 
 /**
+ * Comprueba si una URL de EPG ya está cargada en el estado activo.
+ * @param {string} url
+ * @returns {boolean}
+ */
+export function hasEpgUrl(url) {
+  if (!url || !memoryEpg.programs.size) return false;
+  const clean = String(url).trim().toLowerCase();
+  if (memoryEpg.url && memoryEpg.url.toLowerCase() === clean) return true;
+  if (Array.isArray(memoryEpg.urls) && memoryEpg.urls.some((u) => u.toLowerCase() === clean)) return true;
+  if (typeof memoryEpg.url === 'string') {
+    const list = memoryEpg.url.split(',').map((u) => u.trim().toLowerCase());
+    if (list.includes(clean)) return true;
+  }
+  return false;
+}
+
+/**
+ * Fusiona canales, programas y categorías de un EPG en otro existente.
+ * Deduplica programas por timestamp de inicio y título, y los ordena cronológicamente.
+ */
+export function mergeEpgData(target, source) {
+  if (!source) return;
+
+  // 1. Canales
+  if (source.channels) {
+    for (const [id, ch] of source.channels.entries()) {
+      if (!target.channels.has(id)) {
+        target.channels.set(id, { ...ch });
+      } else {
+        const existing = target.channels.get(id);
+        const names = Array.from(new Set([...(existing.names || []), ...(ch.names || [])]));
+        const icon = existing.icon || ch.icon || '';
+        target.channels.set(id, { id, names, icon });
+      }
+    }
+  }
+
+  // 2. Programas
+  if (source.programs) {
+    for (const [chId, list] of source.programs.entries()) {
+      if (!target.programs.has(chId)) {
+        target.programs.set(chId, [...list]);
+      } else {
+        const existingList = target.programs.get(chId);
+        const combined = [...existingList, ...list];
+        const seen = new Set();
+        const deduped = [];
+        for (const prog of combined) {
+          const key = `${prog.start}|${prog.title}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            deduped.push(prog);
+          }
+        }
+        deduped.sort((a, b) => a.start - b.start);
+        target.programs.set(chId, deduped);
+      }
+    }
+  }
+
+  // 3. Categorías
+  if (source.categories) {
+    for (const cat of source.categories) {
+      target.categories.add(cat);
+    }
+  }
+}
+
+/**
  * Obtiene el programa actual y el siguiente para un canal.
  * @param {object} channel
  * @param {number} [timestamp]
@@ -335,6 +406,7 @@ async function persistToDb(data) {
       metaStore.put({
         key: 'active',
         url: data.url || '',
+        urls: data.urls || (data.url ? String(data.url).split(',').map((u) => u.trim()) : []),
         name: data.name || '',
         updatedAt: data.updatedAt || new Date().toISOString(),
         channelCount: data.channels.size,
@@ -386,6 +458,7 @@ export async function loadCachedEpg() {
         if (meta && programs.size) {
           memoryEpg = {
             url: meta.url || '',
+            urls: meta.urls || (meta.url ? String(meta.url).split(',').map((u) => u.trim()) : []),
             name: meta.name || '',
             updatedAt: meta.updatedAt || '',
             channels,
@@ -411,6 +484,7 @@ export async function loadCachedEpg() {
 export async function clearEpg() {
   memoryEpg = {
     url: '',
+    urls: [],
     name: '',
     updatedAt: '',
     channels: new Map(),
@@ -431,7 +505,7 @@ export async function clearEpg() {
  * @param {string} url
  * @param {object} [opts]
  */
-export async function loadEpgFromUrl(url, { name = '', silent = false } = {}) {
+export async function loadEpgFromUrl(url, { name = '', silent = false, merge = false } = {}) {
   const cleanUrl = String(url || '').trim();
   if (!cleanUrl) throw new Error(t('URL de EPG vacía'));
 
@@ -449,8 +523,20 @@ export async function loadEpgFromUrl(url, { name = '', silent = false } = {}) {
     throw new Error(t('El archivo XMLTV no contiene canales ni programas válidos.'));
   }
 
+  if (merge && (memoryEpg.programs.size || memoryEpg.channels.size)) {
+    mergeEpgData(memoryEpg, parsed);
+    if (!Array.isArray(memoryEpg.urls)) memoryEpg.urls = [];
+    if (!memoryEpg.urls.includes(cleanUrl)) memoryEpg.urls.push(cleanUrl);
+    memoryEpg.url = memoryEpg.urls.join(', ');
+    memoryEpg.updatedAt = new Date().toISOString();
+    memoryEpg.matchCache.clear();
+    await persistToDb(memoryEpg);
+    return getEpgStats();
+  }
+
   memoryEpg = {
     url: cleanUrl,
+    urls: [cleanUrl],
     name: name || cleanUrl,
     updatedAt: new Date().toISOString(),
     channels: parsed.channels,
@@ -479,6 +565,7 @@ export async function loadEpgFromFile(file) {
 
   memoryEpg = {
     url: file.name,
+    urls: [file.name],
     name: file.name,
     updatedAt: new Date().toISOString(),
     channels: parsed.channels,
@@ -494,12 +581,25 @@ export async function loadEpgFromFile(file) {
 /**
  * Carga un EPG ya analizado (p. ej. el de un receptor OpenWebIF).
  * @param {{channels: Map, programs: Map, categories: Set}} parsed
- * @param {{url: string, name?: string}} meta
+ * @param {{url: string, name?: string, merge?: boolean}} meta
  */
-export async function loadEpgData(parsed, { url, name = '' }) {
-  if (!parsed?.programs?.size) throw new Error(t('El receptor no devolvió programación.'));
+export async function loadEpgData(parsed, { url, name = '', merge = false } = {}) {
+  if (!parsed?.programs?.size && !parsed?.channels?.size) throw new Error(t('El receptor no devolvió programación.'));
+
+  if (merge && (memoryEpg.programs.size || memoryEpg.channels.size)) {
+    mergeEpgData(memoryEpg, parsed);
+    if (!Array.isArray(memoryEpg.urls)) memoryEpg.urls = [];
+    if (url && !memoryEpg.urls.includes(url)) memoryEpg.urls.push(url);
+    memoryEpg.url = memoryEpg.urls.join(', ');
+    memoryEpg.updatedAt = new Date().toISOString();
+    memoryEpg.matchCache.clear();
+    await persistToDb(memoryEpg);
+    return getEpgStats();
+  }
+
   memoryEpg = {
     url,
+    urls: url ? [url] : [],
     name: name || url,
     updatedAt: new Date().toISOString(),
     channels: parsed.channels,
@@ -512,6 +612,164 @@ export async function loadEpgData(parsed, { url, name = '' }) {
 }
 
 /**
+ * Busca y actualiza en paralelo todos los EPGs guardados (de todas las listas M3U,
+ * receptores OpenWebIF o URLs personalizadas) y los combina en memoria y en IndexedDB.
+ * Se invoca al iniciar el navegador (background.js), al abrir el reproductor (player.js)
+ * o periódicamente.
+ *
+ * @param {{ force?: boolean }} [opts]
+ * @returns {Promise<ReturnType<typeof getEpgStats>>}
+ */
+export async function fetchAllSavedEpgs({ force = false } = {}) {
+  if (!('chrome' in globalThis && chrome.storage?.local)) {
+    return getEpgStats();
+  }
+
+  const { epgLastFetch = 0, playlists = [], customEpgUrl = '', epgUrls = [] } =
+    await chrome.storage.local.get(['epgLastFetch', 'playlists', 'customEpgUrl', 'epgUrls']);
+
+  const now = Date.now();
+  if (!force && epgLastFetch && (now - epgLastFetch < 30000)) {
+    return getEpgStats();
+  }
+
+  const sourcesMap = new Map();
+
+  // 1. De todas las listas guardadas
+  for (const pl of playlists) {
+    if (pl.box) {
+      const boxKey = `box:${pl.box.base}`;
+      if (!sourcesMap.has(boxKey)) {
+        sourcesMap.set(boxKey, {
+          type: 'box',
+          url: pl.epg || `openwebif:${pl.box.base}`,
+          name: pl.name || pl.box.host,
+          box: pl.box,
+          bouquets: pl.boxBouquets
+        });
+      }
+    } else if (pl.epg) {
+      const rawUrls = String(pl.epg).split(',');
+      for (const raw of rawUrls) {
+        const u = raw.trim();
+        if (/^https?:\/\//i.test(u) && !sourcesMap.has(`url:${u}`)) {
+          sourcesMap.set(`url:${u}`, { type: 'url', url: u, name: pl.name || u });
+        }
+      }
+    }
+  }
+
+  // 2. URLs de EPG configuradas manualmente
+  const manualList = [
+    ...(customEpgUrl ? String(customEpgUrl).split(',') : []),
+    ...(Array.isArray(epgUrls) ? epgUrls : [])
+  ];
+  for (const raw of manualList) {
+    const u = String(raw).trim();
+    if (/^https?:\/\//i.test(u) && !sourcesMap.has(`url:${u}`)) {
+      sourcesMap.set(`url:${u}`, { type: 'url', url: u, name: u });
+    }
+  }
+
+  // 3. EPG activo en memoria si tiene una URL http(s)
+  const currentUrls = [
+    ...(Array.isArray(memoryEpg.urls) ? memoryEpg.urls : []),
+    ...(memoryEpg.url ? String(memoryEpg.url).split(',') : [])
+  ];
+  for (const raw of currentUrls) {
+    const u = String(raw).trim();
+    if (/^https?:\/\//i.test(u) && !sourcesMap.has(`url:${u}`)) {
+      sourcesMap.set(`url:${u}`, { type: 'url', url: u, name: memoryEpg.name || u });
+    }
+  }
+
+  const sources = Array.from(sourcesMap.values());
+  if (!sources.length) {
+    return getEpgStats();
+  }
+
+  // Marcar timestamp de inicio de fetch
+  await chrome.storage.local.set({ epgLastFetch: now });
+
+  const fetchPromises = sources.map(async (src) => {
+    try {
+      if (src.type === 'box') {
+        let refs = src.bouquets;
+        if (!refs?.length) {
+          refs = (await listBouquets(src.box, src.box)).map((b) => b.ref);
+        }
+        const parsed = await fetchBoxEpg(src.box, refs);
+        if (parsed?.programs?.size || parsed?.channels?.size) {
+          return { src, parsed };
+        }
+        return null;
+      }
+
+      await ensureUrl(src.url);
+      const res = await fetch(src.url, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const buffer = await res.arrayBuffer();
+      const xmlText = await decompressGzip(buffer);
+      const parsed = parseXmltv(xmlText);
+      if (parsed?.programs?.size || parsed?.channels?.size) {
+        return { src, parsed };
+      }
+      return null;
+    } catch (err) {
+      console.warn(`[EPG] Error descargando «${src.name}» (${src.url}):`, err.message);
+      return null;
+    }
+  });
+
+  const results = await Promise.allSettled(fetchPromises);
+  const successful = results
+    .filter((r) => r.status === 'fulfilled' && r.value)
+    .map((r) => r.value);
+
+  if (!successful.length) {
+    console.warn('[EPG] No se pudo actualizar ninguna fuente EPG. Se mantiene la versión en caché.');
+    return getEpgStats();
+  }
+
+  const merged = {
+    channels: new Map(),
+    programs: new Map(),
+    categories: new Set()
+  };
+  const fetchedUrls = [];
+  const fetchedNames = [];
+
+  for (const item of successful) {
+    mergeEpgData(merged, item.parsed);
+    fetchedUrls.push(item.src.url);
+    if (item.src.name && !fetchedNames.includes(item.src.name)) {
+      fetchedNames.push(item.src.name);
+    }
+  }
+
+  memoryEpg = {
+    url: fetchedUrls.join(', '),
+    urls: fetchedUrls,
+    name: fetchedNames.length > 1
+      ? `${fetchedNames[0]} (+${fetchedNames.length - 1})`
+      : (fetchedNames[0] || fetchedUrls[0]),
+    updatedAt: new Date().toISOString(),
+    channels: merged.channels,
+    programs: merged.programs,
+    categories: merged.categories,
+    matchCache: new Map()
+  };
+
+  await persistToDb(memoryEpg);
+
+  try {
+    chrome.runtime.sendMessage({ type: 'epg-updated' });
+  } catch (_) {}
+
+  return getEpgStats();
+}
+
+/**
  * Información de estado del EPG cargado.
  */
 export function getEpgStats() {
@@ -519,6 +777,7 @@ export function getEpgStats() {
   return {
     loaded: totalPrograms > 0 || memoryEpg.channels.size > 0,
     url: memoryEpg.url,
+    urls: memoryEpg.urls || (memoryEpg.url ? String(memoryEpg.url).split(',').map((u) => u.trim()) : []),
     name: memoryEpg.name,
     updatedAt: memoryEpg.updatedAt,
     channelCount: memoryEpg.channels.size || memoryEpg.programs.size,

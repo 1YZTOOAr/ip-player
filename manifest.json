@@ -30,7 +30,8 @@
     "declarativeNetRequestWithHostAccess",
     "proxy",
     "webRequest",
-    "webRequestAuthProvider"
+    "webRequestAuthProvider",
+    "alarms"
   ],
   "host_permissions": [
     "<all_urls>"

@@ -24,7 +24,8 @@ import { enhanceSelect, enhanceSelects, refreshSelects } from './select.js';
 import { parseProxy, setProxy, ensureUrl, clearProxy, describeProxy, proxyControl, isProxyAvailable, activeProxy } from './proxy.js';
 import {
   loadCachedEpg, loadEpgFromUrl, loadEpgFromFile, clearEpg,
-  getNowAndNext, getChannelSchedule, getEpgStats, hasEpg, loadEpgData
+  getNowAndNext, getChannelSchedule, getEpgStats, hasEpg, loadEpgData,
+  fetchAllSavedEpgs, hasEpgUrl
 } from './epg.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -697,8 +698,8 @@ async function selectPlaylist(id, { refresh = false, keepGroup = false } = {}) {
       }
     }
     // Auto-carga de EPG si la lista lo incluye y no está cargado ya
-    if (pl.epg && getEpgStats().url !== pl.epg) {
-      (pl.box ? loadBoxEpg(pl) : loadEpgFromUrl(pl.epg, { name: pl.name })).then(() => {
+    if (pl.epg && !hasEpgUrl(pl.epg)) {
+      (pl.box ? loadBoxEpg(pl) : loadEpgFromUrl(pl.epg, { name: pl.name, merge: true })).then(() => {
         updateNowPlayingEpg();
         if (state.view === 'epg') renderEpgView();
         if (state.view === 'browse') renderBrowse();
@@ -748,7 +749,7 @@ async function loadBoxEpg(pl) {
   let refs = pl.boxBouquets;
   if (!refs?.length) refs = (await listBouquets(pl.box, pl.box)).map((b) => b.ref);
   const parsed = await fetchBoxEpg(pl.box, refs);
-  return loadEpgData(parsed, { url: pl.epg, name: pl.name });
+  return loadEpgData(parsed, { url: pl.epg, name: pl.name, merge: true });
 }
 
 /** Canales de una lista M3U ya analizados (no se vuelve a parsear al cambiar de lista). */
@@ -3563,7 +3564,7 @@ function openEpgDialog() {
     $('#epgStatusName').textContent = t('Guía no cargada');
     $('#epgStatusDesc').textContent = t('Introduce una URL o archivo XMLTV');
   }
-  $('#cfgEpgUrl').value = stats.url || '';
+  $('#cfgEpgUrl').value = (stats.urls?.length ? stats.urls.join(', ') : stats.url) || '';
   $('#cfgEpgFileName').textContent = '';
   $('#epgError').hidden = true;
   $('#epgDialog').showModal();
@@ -3598,7 +3599,8 @@ function bindEpgEvents() {
     if (!url) return;
     try {
       setStatus(t('Descargando Guía TV…'));
-      const stats = await loadEpgFromUrl(url);
+      await store.set('customEpgUrl', url);
+      const stats = await loadEpgFromUrl(url, { merge: true });
       toast(t('EPG cargado: {n} canales y {p} programas', { n: stats.channelCount, p: stats.programCount }));
       setStatus(t('Guía TV actualizada'), 'ok');
       updateNowPlayingEpg();
@@ -3648,10 +3650,12 @@ function bindEpgEvents() {
 
   $('#btnEpgUpdate').addEventListener('click', async () => {
     const url = $('#cfgEpgUrl').value.trim();
-    if (!url) return;
     try {
       $('#btnEpgUpdate').disabled = true;
-      const stats = await loadEpgFromUrl(url);
+      if (url) {
+        await store.set('customEpgUrl', url);
+      }
+      const stats = await fetchAllSavedEpgs({ force: true });
       $('#epgDialog').close();
       toast(t('EPG cargado: {n} canales y {p} programas', { n: stats.channelCount, p: stats.programCount }));
       updateNowPlayingEpg();
@@ -3667,6 +3671,8 @@ function bindEpgEvents() {
 
   $('#btnEpgClear').addEventListener('click', async () => {
     await clearEpg();
+    await store.set('customEpgUrl', '');
+    await store.set('epgUrls', []);
     $('#epgDialog').close();
     toast(t('EPG borrado'));
     updateNowPlayingEpg();
@@ -4180,11 +4186,43 @@ async function main() {
   await loadData();
   await loadCachedEpg();
   updateNowPlayingEpg();
+
+  // Auto-fetch de todos los EPGs guardados al arrancar el reproductor (segundo plano)
+  fetchAllSavedEpgs().then((stats) => {
+    if (stats?.loaded) {
+      updateNowPlayingEpg();
+      if (isSide()) refreshSideEpg();
+      if (state.view === 'epg') renderEpgView();
+      if (state.view === 'browse') renderBrowse();
+    }
+  }).catch((err) => {
+    console.warn('Auto-fetch de EPGs al arrancar reproductor falló:', err);
+  });
+
+  if (chrome.runtime?.onMessage) {
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (msg?.type === 'epg-updated') {
+        loadCachedEpg().then(() => {
+          updateNowPlayingEpg();
+          if (isSide()) refreshSideEpg();
+          if (state.view === 'epg') renderEpgView();
+          if (state.view === 'browse') renderBrowse();
+        });
+      }
+    });
+  }
+
   setInterval(() => {
     updateNowPlayingEpg();
     if (isSide()) refreshSideEpg();
     syncTheme();
     if (state.view === 'epg') updateEpgNowLine();
+    // Refresco periódico si han pasado más de 6 horas
+    store.get('epgLastFetch', 0).then((last) => {
+      if (Date.now() - Number(last) > 6 * 3600 * 1000) {
+        fetchAllSavedEpgs({ force: true }).catch(() => {});
+      }
+    });
   }, 30000);
 
   const saved = await store.getState();

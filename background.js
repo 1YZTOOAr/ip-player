@@ -1,5 +1,7 @@
 // Service worker: abre el reproductor y añade menús contextuales.
 
+import { fetchAllSavedEpgs } from './js/epg.js';
+
 const PLAYER_URL = chrome.runtime.getURL('player.html');
 
 async function openPlayer(params) {
@@ -42,8 +44,27 @@ async function buildMenus() {
   chrome.contextMenus.create({ id: 'ipp-playlist', title: playlist, contexts: ['link'] });
 }
 
-chrome.runtime.onInstalled.addListener(buildMenus);
-chrome.runtime.onStartup.addListener(buildMenus);
+chrome.runtime.onInstalled.addListener(() => {
+  buildMenus();
+  fetchAllSavedEpgs().catch((err) => console.warn('Auto-fetch de EPGs en onInstalled falló:', err));
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  buildMenus();
+  releaseProxy();
+  fetchAllSavedEpgs().catch((err) => console.warn('Auto-fetch de EPGs al arrancar el navegador falló:', err));
+});
+
+// Refresco periódico de EPGs cada 6 horas en segundo plano
+if (chrome.alarms) {
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === 'epg-auto-refresh') {
+      fetchAllSavedEpgs({ force: true }).catch(() => {});
+    }
+  });
+  chrome.alarms.create('epg-auto-refresh', { periodInMinutes: 360 });
+}
+
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.ui && changes.ui.oldValue?.lang !== changes.ui.newValue?.lang) buildMenus();
 });
