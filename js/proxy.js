@@ -28,11 +28,11 @@ export function parseProxy(text) {
   if (!raw) throw new Error('empty');
   const withScheme = /^[a-z0-9]+:\/\//i.test(raw) ? raw : `http://${raw}`;
   const scheme = withScheme.split(':')[0].toLowerCase();
-  if (!PAC_KIND[scheme]) throw new Error('scheme');
-  // URL no entiende socks://: se analiza como http y se conserva el esquema.
+  if (!Object.hasOwn(PAC_KIND, scheme)) throw new Error('scheme');
+  // Normaliza el host como HTTP, pero conserva el puerto del esquema original.
   const u = new URL(withScheme.replace(/^[a-z0-9]+:/i, 'http:'));
   if (!u.hostname) throw new Error('host');
-  const port = Number(u.port) || DEFAULT_PORT[scheme];
+  const port = Number(new URL(withScheme).port || DEFAULT_PORT[scheme]);
   if (!(port > 0 && port < 65536)) throw new Error('port');
   const host = u.hostname.replace(/^\[|\]$/g, '');
   const kind = PAC_KIND[scheme];
@@ -122,7 +122,7 @@ export async function setProxy(proxy, urls = []) {
     if (!active) return;
     active = null;
     hosts.clear();
-    await push();
+    await Promise.all([push(), chrome.storage.local.remove('proxyAuth')]);
     return;
   }
   if (!active || active.pac !== proxy.pac || active.user !== proxy.user || active.pass !== proxy.pass) {

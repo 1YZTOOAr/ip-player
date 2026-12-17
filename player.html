@@ -118,6 +118,7 @@
               <div class="message-actions" id="overlayActions" hidden>
                 <button type="button" class="btn" id="btnRetry"><svg><use href="#i-refresh"/></svg>Reintentar</button>
                 <button type="button" class="btn primary" id="btnFixStream"><svg><use href="#i-edit"/></svg>Revisar el stream</button>
+                <button type="button" class="btn" id="aceStreamHelp" data-ace-help hidden>Instalar y comprobar AceStream</button>
               </div>
             </div>
 
@@ -348,9 +349,13 @@
       <div class="dialog-body" data-view="main">
         <div class="todo" id="fTodo" hidden></div>
         <label class="field">Enlace del stream
-          <input id="fUrl" type="url" required placeholder="https://…/manifest.mpd · .m3u8 · .ism/Manifest" aria-describedby="fUrlHint">
+          <input id="fUrl" type="url" required placeholder="https://…/manifest.mpd · .m3u8 · .ism/Manifest · acestream://…" aria-describedby="fUrlHint">
           <small id="fUrlHint">Pega el enlace del vídeo. Suele terminar en .mpd (DASH), .m3u8 (HLS) o /Manifest (Smooth Streaming).</small>
         </label>
+        <div class="ace-check" id="fAceCheck" hidden>
+          <div class="field" role="status"><small data-ace-engine></small><small data-ace-converter></small></div>
+          <button type="button" class="btn" data-ace-help>Instalar y comprobar AceStream</button>
+        </div>
         <label class="field">Nombre
           <input id="fName" type="text" placeholder="Opcional">
         </label>
@@ -660,6 +665,7 @@
           <li>Elige un canal en los bloques. Puedes buscar con la tecla /.</li>
           <li>Ajusta la calidad, el idioma y los subtítulos con el engranaje del reproductor.</li>
         </ol>
+        <button type="button" class="btn" data-ace-help>Instalar y comprobar AceStream</button>
       </div>
 
       <div class="dialog-body" data-view="keys" hidden>
@@ -746,6 +752,45 @@
         </div>
         <h3 class="section-title">Modo principiante</h3>
         <label class="switch"><input type="checkbox" id="optBeginner"><span class="switch-track"></span><span>Muestra una lista de requisitos al crear canales, listas y categorías</span></label>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="aceDialog" class="dialog" aria-labelledby="aceTitle">
+    <form method="dialog">
+      <header class="dialog-head">
+        <h2 id="aceTitle">AceStream · Chrome<span id="acePlatform"></span></h2>
+        <button class="icon-btn" value="cancel" aria-label="Cerrar"><svg><use href="#i-close"/></svg></button>
+      </header>
+      <div class="dialog-body">
+        <div class="ace-check">
+          <div class="field" role="status"><small data-ace-engine></small><small data-ace-converter></small></div>
+          <button type="button" class="btn" id="aceRecheck"><svg><use href="#i-refresh"/></svg>Volver a comprobar</button>
+        </div>
+        <ol class="help-steps">
+          <li data-ace-os="win" hidden>Instala Ace Stream Media para Windows y abre Ace Stream Engine. Si ya está instalado, basta con iniciarlo.</li>
+          <li data-ace-os="mac" hidden>
+            <span>Abre Docker Desktop. Desde la carpeta de la extensión, inicia el motor con la imagen comunitaria de jopsis.</span>
+            <code>docker compose -f native/compose.yaml up -d</code>
+          </li>
+          <li data-ace-os="linux" hidden>
+            <span>Descarga y extrae el motor para tu distribución. En su carpeta, ejecuta este comando y deja la terminal abierta.</span>
+            <code>./start-engine --client-console</code>
+          </li>
+          <li>Para canales que Chrome no puede decodificar, instala Node.js LTS (22 o posterior) y FFmpeg con libx264 y AAC en el PATH.</li>
+          <li>Abre una terminal en la carpeta de la extensión y ejecuta el comando para registrar el conversor.</li>
+        </ol>
+        <code>node native/install.mjs</code>
+        <div class="ace-links">
+          <a data-ace-os="win" hidden href="https://www.acestream.org/" target="_blank" rel="noopener noreferrer">Ace Stream Media ↗</a>
+          <a data-ace-os="mac" hidden href="https://docs.docker.com/desktop/setup/install/mac-install/" target="_blank" rel="noopener noreferrer">Docker Desktop ↗</a>
+          <a data-ace-os="mac" hidden href="https://hub.docker.com/r/jopsis/acestream" target="_blank" rel="noopener noreferrer">jopsis/acestream ↗</a>
+          <a data-ace-os="linux" hidden href="https://docs.acestream.net/products/#linux" target="_blank" rel="noopener noreferrer">Ace Stream Engine ↗</a>
+          <a href="https://nodejs.org/en/download" target="_blank" rel="noopener noreferrer">Node.js ↗</a>
+          <a href="https://ffmpeg.org/download.html" target="_blank" rel="noopener noreferrer">FFmpeg ↗</a>
+        </div>
+        <p class="help-lead">Recarga IP Player en chrome://extensions y vuelve a comprobar. En «Añadir canal», pega el enlace acestream:// o el ID y pulsa «Solo reproducir».</p>
+        <p class="help-note">AceStream requiere Ace Stream Engine en este equipo y usa la red P2P sin el proxy de IP Player.</p>
       </div>
     </form>
   </dialog>

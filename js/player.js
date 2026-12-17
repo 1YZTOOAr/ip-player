@@ -1,13 +1,14 @@
 // IP Player — controlador principal.
 /* global shaka */
 
-import { parseM3U, looksLikeHlsManifest } from './m3u.js';
+import { parseM3U, parseChannelList } from './m3u.js';
 import {
   MIME, TYPE_LABEL, detectType, emptyDrm, buildShakaDrmConfig, drmLabel,
   parseClearKeys, keysToLines, parseLineHeaders, headersToLines,
   transformLicenseRequest, transformLicenseResponse
 } from './drm.js';
-import { applyHeaderRules } from './headers.js';
+import { applyHeaderRules, clearHeaderRules } from './headers.js';
+import { isAceStream, aceStreamId, invalidAceStreamMessage, aceStreamUrl, checkAceStream, convertAceStream, stopConverter } from './acestream.js';
 import * as store from './storage.js';
 import { DashEngine } from './dash-engine.js';
 import { HlsEngine } from './hls-engine.js';
@@ -57,6 +58,8 @@ const state = {
 let player = null;
 let controls = null;
 let loadToken = 0;
+let converting = false;
+const convertedIds = new Set();
 let dashEngine = null;
 let hlsEngine = null;
 let tsEngine = null;
@@ -110,7 +113,7 @@ async function initPlayer() {
 
   net.registerRequestFilter((type, request) => {
     const ch = state.current;
-    if (!ch) return;
+    if (!ch || isAceStream(ch.url) || aceStreamId(ch.url)) return;
     if (type === RT.LICENSE) {
       const d = ch.drm || {};
       for (const [k, v] of Object.entries(d.licenseHeaders || {})) {
@@ -133,7 +136,11 @@ async function initPlayer() {
   });
 
   const altHandlers = {
-    onError: (info) => {
+    onError: (info, type) => {
+      const id = aceStreamId(state.current?.url);
+      if (id && !converting && engine === 'mpegts' && type === 'MediaError') {
+        return retryAceStream(id);
+      }
       controls.setEnabled(false);
       controls.setBusy(false);
       showOverlay(info.title, info.text, true);
@@ -146,7 +153,9 @@ async function initPlayer() {
   tsEngine = new TsEngine(video, altHandlers);
 
   const refresh = () => controls.refreshTracks();
-  player.addEventListener('error', (e) => showError(e.detail));
+  player.addEventListener('error', (e) => {
+    if (engine === 'shaka' && !converting && state.current) showError(e.detail);
+  });
   for (const ev of ['variantchanged', 'adaptation', 'trackschanged', 'textchanged', 'abrstatuschanged']) {
     player.addEventListener(ev, refresh);
   }
@@ -298,9 +307,18 @@ function baseConfig() {
   };
 }
 
+function stopConversion() {
+  if (!converting) return;
+  // Cancela la petición de vídeo antes de cerrar el servidor que la atiende.
+  if (engine === 'mpegts') tsEngine.destroy();
+  stopConverter();
+  converting = false;
+}
+
 async function play(channel) {
   if (!player) return;
   const token = ++loadToken;
+  stopConversion();
   state.current = channel;
   showPlayer();
   renderNowPlaying();
@@ -312,16 +330,21 @@ async function play(channel) {
   controls.setBusy(true);
 
   const type = detectType(channel.url, channel.type);
+  const ace = type === 'acestream';
+  const aceId = aceStreamId(channel.url);
   const drmText = drmLabel(channel.drm);
   setStatus(t('Cargando {what}…', { what: `${typeLabel(type)}${drmText ? ' · ' + drmText : ''}` }));
 
   if (channel.errors?.length) setStatus(t('Aviso en la entrada M3U: {msg}', { msg: channel.errors.join(' · ') }), 'warn');
 
   try {
-    await applyHeaderRules(channel.headers, channel.drm?.licenseUrl, channel.drm?.licenseHeaders);
+    if (ace || aceId) await clearHeaderRules();
+    else await applyHeaderRules(channel.headers, channel.drm?.licenseUrl, channel.drm?.licenseHeaders);
   } catch (err) {
-    console.warn('No se pudieron aplicar las cabeceras', err);
+    if (token === loadToken) showError(err);
+    return;
   }
+  if (token !== loadToken) return;
   try {
     const proxy = await applyChannelProxy(channel);
     if (proxy) setStatus(`${t('Cargando {what}…', { what: typeLabel(type) })} · ${t('vía {proxy}', { proxy: describeProxy(proxy) })}`);
@@ -334,18 +357,30 @@ async function play(channel) {
   }
   if (token !== loadToken) return;
 
-  if (channel.engine === 'dashjs') return playWithDash(channel, token, type, drmText);
-  if (channel.engine === 'hlsjs') return playWithHls(channel, token, drmText);
-  if (channel.engine === 'mpegts' || type === 'ts') return playWithTs(channel, token);
-  await useShaka();
-  if (token !== loadToken) return;
-
-  player.resetConfiguration();
-  player.configure(baseConfig());
-  player.configure({ drm: buildShakaDrmConfig(channel.drm) });
+  if (convertedIds.has(aceId) && !channel.engine) return retryAceStream(aceId);
+  if (!ace) {
+    if (channel.engine === 'dashjs') return playWithDash(channel, token, type, drmText);
+    if (channel.engine === 'hlsjs') return playWithHls(channel, token, drmText);
+    if (channel.engine === 'mpegts' || type === 'ts') return playWithTs(channel, token);
+  }
 
   try {
-    await player.load(channel.url, null, MIME[type]);
+    await useShaka();
+    if (token !== loadToken) return;
+    let url = channel.url;
+    if (ace) {
+      await player.unload();
+      if (token !== loadToken) return;
+      const ts = channel.engine === 'mpegts' || channel.type === 'ts';
+      url = await aceStreamUrl(url, ts ? 'ts' : 'hls');
+      if (token !== loadToken) return;
+      if (ts) return playWithTs(channel, token, { url });
+    }
+    player.resetConfiguration();
+    player.configure(baseConfig());
+    if (aceId) player.configure({ manifest: { retryParameters: { maxAttempts: 1, timeout: 15000 } } });
+    if (!ace) player.configure({ drm: buildShakaDrmConfig(channel.drm) });
+    await player.load(url, null, ace ? MIME.hls : MIME[type]);
     if (token !== loadToken) return;
     const video = $('#video');
     if (video.paused) video.play().catch(() => {});
@@ -354,6 +389,7 @@ async function play(channel) {
     store.patchState({ channelUrl: channel.url });
   } catch (err) {
     if (token !== loadToken) return;
+    if (ace) return showError(err);
     // Shaka no soporta Smooth Streaming en directo → dash.js
     if (err?.code === MSS_LIVE_NOT_SUPPORTED && channel.engine !== 'shaka') {
       setStatus(t('Smooth Streaming en directo: cambiando al motor dash.js…'), 'warn');
@@ -384,14 +420,17 @@ function showPlayer() {
 
 /** Detiene la reproducción y vuelve a ocultar el reproductor. */
 async function stopPlayback() {
-  loadToken++;
+  const token = ++loadToken;
+  stopConversion();
   state.current = null;
+  clearHeaderRules().catch(console.warn);
   clearProxy().catch(() => {});
   controls.setEnabled(false);
   controls.setBusy(false);
   hideOverlay();
   if (engine !== 'shaka') await useShaka();
   else { try { await player.unload(); } catch (_) { /* nada cargado */ } }
+  if (token !== loadToken) return;
   clearCaptions();
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   $('#app').dataset.player = '';
@@ -423,12 +462,20 @@ async function useShaka() {
   await player.attach(video);
 }
 
-async function useAlt(name) {
-  if (engine === name) return;
+async function useAlt(name, Engine, token) {
+  const ready = await Engine.ensureLoaded();
+  if (token !== loadToken) return false;
+  if (!ready) {
+    const label = { dashjs: 'dash.js', hlsjs: 'hls.js', mpegts: 'mpegts.js' }[name];
+    showError(new Error(t('{name} no está disponible.', { name: label })));
+    return false;
+  }
+  if (engine === name) return true;
   if (engine === 'shaka') await player.detach();
   else await ALT_ENGINES()[engine].destroy();
   engine = name;
   clearCaptions();
+  return token === loadToken;
 }
 
 /** ¿Hay con qué descifrar SAMPLE-AES? Claves locales o proxy de claves. */
@@ -437,12 +484,7 @@ function hasSampleAesKey(drm) {
 }
 
 async function playWithHls(channel, token, drmText) {
-  if (!(await HlsEngine.ensureLoaded())) {
-    showError(new Error(t('{name} no está disponible.', { name: 'hls.js' })));
-    return;
-  }
-  await useAlt('hlsjs');
-  if (token !== loadToken) return;
+  if (!(await useAlt('hlsjs', HlsEngine, token))) return;
   setStatus(t('Cargando {what}…', { what: `HLS (hls.js)${drmText ? ' · ' + drmText : ''}` }));
   const video = $('#video');
   // Si no arranca en un tiempo razonable, se dice por qué en vez de quedarse en «Cargando…».
@@ -481,14 +523,9 @@ async function playWithHls(channel, token, drmText) {
 const TS_START_TIMEOUT = 15000;
 
 /** MPEG-TS en directo (receptores Enigma2/OpenWebIF, .ts de Xtream…) con mpegts.js. */
-async function playWithTs(channel, token) {
-  if (!(await TsEngine.ensureLoaded())) {
-    showError(new Error(t('{name} no está disponible.', { name: 'mpegts.js' })));
-    return;
-  }
-  await useAlt('mpegts');
-  if (token !== loadToken) return;
-  setStatus(t('Cargando {what}…', { what: 'MPEG-TS (mpegts.js)' }));
+async function playWithTs(channel, token, source = channel) {
+  if (!(await useAlt('mpegts', TsEngine, token))) return;
+  setStatus(t('Cargando {what}…', { what: converting ? 'AceStream · FFmpeg' : 'MPEG-TS (mpegts.js)' }));
   const video = $('#video');
   const fail = (title, text) => {
     if (token !== loadToken) return;
@@ -502,10 +539,11 @@ async function playWithTs(channel, token) {
     if (token !== loadToken || engine !== 'mpegts' || tsEngine.failed || !video.paused || video.currentTime > 0) return;
     const issue = tsEngine.lastIssue || {
       title: t('El stream no arranca'),
-      text: t('No ha llegado vídeo en {s} s.\nSi es un receptor: comprueba que está encendido, que el canal se puede sintonizar y que no está grabando en otro transpondedor.', { s: TS_START_TIMEOUT / 1000 })
+      text: aceStreamId(channel.url) ? t('El servidor no respondió: {url}', { url: 'Ace Stream Engine' })
+        : t('No ha llegado vídeo en {s} s.\nSi es un receptor: comprueba que está encendido, que el canal se puede sintonizar y que no está grabando en otro transpondedor.', { s: TS_START_TIMEOUT / 1000 })
     };
     fail(issue.title, issue.text);
-  }, TS_START_TIMEOUT);
+  }, converting ? 45000 : TS_START_TIMEOUT);
   tsEngine.onInfo = (info) => {
     if (token !== loadToken) return;
     // Los canales SD de satélite/TDT suelen ir en MPEG-2, que ningún navegador decodifica.
@@ -516,15 +554,16 @@ async function playWithTs(channel, token) {
   video.addEventListener('playing', () => {
     clearTimeout(watchdog);
     if (token === loadToken) {
+      if (converting) convertedIds.add(aceStreamId(channel.url));
       const mi = tsEngine.mediaInfo;
       const vc = mi?.videoCodec ? ` · ${String(mi.videoCodec).split('.')[0].replace('avc1', 'H.264').replace(/hvc1|hev1/, 'H.265')}` : '';
-      if (mi?.hasVideo !== false) setStatus(`${t('Reproduciendo')} · MPEG-TS${vc}`, 'ok');
+      if (mi?.hasVideo !== false) setStatus(`${t('Reproduciendo')} · ${converting ? 'AceStream · FFmpeg' : 'MPEG-TS'}${vc}`, 'ok');
       controls.refreshTracks();
       store.patchState({ channelUrl: channel.url });
     }
   }, { once: true });
   try {
-    await tsEngine.load(channel);
+    await tsEngine.load(source);
     if (token === loadToken) controls.setEnabled(true);
   } catch (err) {
     clearTimeout(watchdog);
@@ -533,12 +572,7 @@ async function playWithTs(channel, token) {
 }
 
 async function playWithDash(channel, token, type, drmText) {
-  if (!(await DashEngine.ensureLoaded())) {
-    showError(new Error(t('{name} no está disponible.', { name: 'dash.js' })));
-    return;
-  }
-  await useAlt('dashjs');
-  if (token !== loadToken) return;
+  if (!(await useAlt('dashjs', DashEngine, token))) return;
   const label = `${typeLabel(type)} (dash.js)${drmText ? ' · ' + drmText : ''}`;
   setStatus(t('Cargando {what}…', { what: label }));
   const video = $('#video');
@@ -626,7 +660,27 @@ function describeError(err) {
   }
 }
 
+async function retryAceStream(id) {
+  const token = ++loadToken;
+  converting = true;
+  controls.setEnabled(false);
+  controls.setBusy(true);
+  setStatus(t('Cargando {what}…', { what: 'AceStream · FFmpeg' }));
+  try {
+    const url = await convertAceStream(id);
+    if (token === loadToken) await playWithTs(state.current, token, { url });
+  } catch (err) {
+    if (token === loadToken) showError(err);
+  }
+}
+
 function showError(err) {
+  const id = aceStreamId(state.current?.url);
+  const codes = shaka.util.Error.Code;
+  const aceTimeout = err?.code === codes.TIMEOUT || (err?.code === codes.BAD_HTTP_STATUS && err.data?.[1] >= 500);
+  if (id && !converting && (aceTimeout || err?.code === codes.VIDEO_ERROR || err?.code === codes.CONTENT_UNSUPPORTED_BY_BROWSER)) {
+    return retryAceStream(id);
+  }
   console.error(err);
   const info = describeError(err);
   if (!info) return;
@@ -652,7 +706,8 @@ const NO_GROUP = '\u0000';
 const ROW_LIMIT = 24; // tarjetas por fila en la portada
 const GRID_CHUNK = 120; // tarjetas por tanda en la cuadrícula
 const BLOCK_CHUNK = 6; // bloques por tanda en la portada
-const countCache = new Map();
+const countCache = new WeakMap();
+const parseCache = new WeakMap();
 
 const groupKey = (c) => c.group || NO_GROUP;
 const groupLabel = (g) => (g === NO_GROUP ? t('Sin categoría') : g);
@@ -673,8 +728,7 @@ function channelsOf(pl) {
 
 function countOf(pl) {
   if (pl.source === 'manual') return pl.channels.length;
-  if (pl.id === state.activeId && state.channels.length) return state.channels.length;
-  return countCache.get(`${pl.id}|${pl.updatedAt}`);
+  return parseCache.get(pl)?.length ?? countCache.get(pl);
 }
 
 async function selectPlaylist(id, { refresh = false, keepGroup = false } = {}) {
@@ -690,12 +744,12 @@ async function selectPlaylist(id, { refresh = false, keepGroup = false } = {}) {
     } else {
       try {
         if (refresh || !pl.text) await fetchPlaylist(pl);
-        state.channels = parsedChannels(pl);
-        countCache.set(`${pl.id}|${pl.updatedAt}`, state.channels.length);
       } catch (err) {
-        state.channels = [];
+        if (state.activeId !== id) return;
         setStatus(t('No se pudo cargar «{name}»: {msg}', { name: pl.name, msg: err.message }), 'err');
       }
+      if (state.activeId !== id) return;
+      state.channels = parsedChannels(pl);
     }
     // Auto-carga de EPG si la lista lo incluye y no está cargado ya
     if (pl.epg && !hasEpgUrl(pl.epg)) {
@@ -715,32 +769,41 @@ async function selectPlaylist(id, { refresh = false, keepGroup = false } = {}) {
   store.patchState({ playlistId: id, group: state.group });
 }
 
+async function downloadPlaylist(pl) {
+  setStatus(t('Descargando «{name}»…', { name: pl.name }));
+  const general = generalProxy();
+  const viaProxy = !!general && (!activeProxy() || activeProxy().pac === general.pac);
+  const temporary = viaProxy && !activeProxy();
+  const token = loadToken;
+  try {
+    if (viaProxy) await setProxy(general, [pl.url]);
+    const res = await fetch(pl.url, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.text();
+  } finally {
+    if (temporary && token === loadToken && activeProxy() === general) await clearProxy();
+  }
+}
+
+function setPlaylistText(pl, text) {
+  const { channels, epg } = parseChannelList(text, pl.url);
+  pl.text = text;
+  if (!pl.epg) pl.epg = epg;
+  pl.updatedAt = new Date().toISOString();
+  parseCache.set(pl, channels);
+}
+
 async function fetchPlaylist(pl) {
   if (pl.source !== 'url') return;
   if (pl.box) {
     setStatus(t('Leyendo los bouquets de «{name}»…', { name: pl.name }));
     const res = await buildBoxPlaylist(pl.box, pl.box);
-    pl.text = res.text;
+    setPlaylistText(pl, res.text);
     pl.boxBouquets = res.bouquets.map((b) => b.ref);
-    pl.updatedAt = new Date().toISOString();
-    await store.savePlaylists(state.playlists);
-    setStatus(t('«{name}» actualizada', { name: pl.name }), 'ok');
-    return;
+  } else {
+    setPlaylistText(pl, await downloadPlaylist(pl));
   }
-  setStatus(t('Descargando «{name}»…', { name: pl.name }));
-  const general = generalProxy();
-  const viaProxy = !!general && (!activeProxy() || activeProxy().pac === general.pac);
-  if (viaProxy) await setProxy(general, [pl.url]).catch(() => {});
-  let res;
-  try {
-    res = await fetch(pl.url, { cache: 'no-store' });
-  } finally {
-    if (viaProxy && !state.current) clearProxy().catch(() => {});
-  }
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  pl.text = await res.text();
-  pl.updatedAt = new Date().toISOString();
-  await store.savePlaylists(state.playlists);
+  if (state.playlists.includes(pl)) await store.savePlaylists(state.playlists);
   setStatus(t('«{name}» actualizada', { name: pl.name }), 'ok');
 }
 
@@ -753,10 +816,8 @@ async function loadBoxEpg(pl) {
 }
 
 /** Canales de una lista M3U ya analizados (no se vuelve a parsear al cambiar de lista). */
-const parseCache = new Map();
 function parsedChannels(pl) {
-  const key = `${pl.id}|${pl.updatedAt}|${pl.text.length}`;
-  let channels = parseCache.get(pl.id)?.key === key ? parseCache.get(pl.id).channels : null;
+  let channels = parseCache.get(pl);
   if (!channels) {
     const res = parseM3U(pl.text, pl.url);
     channels = res.channels;
@@ -764,7 +825,7 @@ function parsedChannels(pl) {
       pl.epg = res.epg;
       store.savePlaylists(state.playlists).catch(() => {});
     }
-    parseCache.set(pl.id, { key, channels });
+    parseCache.set(pl, channels);
   }
   return channels;
 }
@@ -1217,10 +1278,12 @@ const isHttpUrl = (u) => /^https?:\/\/\S+$/i.test(String(u || '').trim());
 
 function channelTodo() {
   const mode = state.streamMode.kind;
+  const url = $('#fUrl').value.trim();
+  const valid = isHttpUrl(url) || !!aceStreamId(url);
   const items = [{
-    label: t('Pega un enlace que empiece por http:// o https://'),
+    label: t('Pega un enlace HTTP, HTTPS o AceStream'),
     tip: t('Te lo da tu proveedor. Suele terminar en .m3u8, .mpd o /Manifest.'),
-    done: isHttpUrl($('#fUrl').value), focus: '#fUrl'
+    done: valid, focus: '#fUrl'
   }];
   if (mode === 'add') {
     const isNew = $('#fList').value === '__new__';
@@ -1237,7 +1300,7 @@ function channelTodo() {
   });
   const ready = renderTodo($('#fTodo'), items);
   $('#btnStreamSave').disabled = beginner && !ready;
-  $('#btnStreamPlay').disabled = beginner && !isHttpUrl($('#fUrl').value);
+  $('#btnStreamPlay').disabled = beginner && !valid;
 }
 
 function playlistTodo() {
@@ -2596,6 +2659,7 @@ function syncDrmFields() {
 function readStreamForm() {
   const url = $('#fUrl').value.trim();
   if (!url) throw new Error(t('Indica la URL del stream.'));
+  if (isAceStream(url) && !aceStreamId(url)) throw new Error(invalidAceStreamMessage());
   const system = $('#fDrm').value;
   const drm = emptyDrm();
   drm.system = system;
@@ -2641,6 +2705,7 @@ function generalProxy() {
 
 /** Proxy que usa un canal: el suyo, ninguno o el general. */
 function channelProxy(channel) {
+  if (isAceStream(channel.url) || aceStreamId(channel.url)) return null;
   const mode = channel.proxy?.mode || 'global';
   if (mode === 'none') return null;
   if (mode === 'custom') return parseProxy(channel.proxy.url);
@@ -2733,6 +2798,8 @@ function importIntoForm() {
   const c = channels[0];
   if (c.url === 'about:blank') c.url = '';
   fillStreamForm(c);
+  $('#fUrl').dispatchEvent(new Event('input', { bubbles: true }));
+  advancedSummary();
   showFormError('streamError', c.errors.length ? c.errors.join('\n') : '');
 }
 
@@ -2804,8 +2871,8 @@ function renderPlaylistManager() {
     info.appendChild(el('div', 'pl-name', pl.name));
     let count = countOf(pl);
     if (count == null && pl.text) {
-      count = parseM3U(pl.text).channels.length;
-      countCache.set(`${pl.id}|${pl.updatedAt}`, count);
+      count = parseM3U(pl.text, pl.url).channels.length;
+      countCache.set(pl, count);
     }
     const date = pl.updatedAt ? relTime(pl.updatedAt) : '';
     const origin = manual ? `${t('lista propia')} · ${t('{n} categorías', { n: groupsOf(pl).length })}` : pl.source === 'url' ? pl.url : t('importada');
@@ -2867,11 +2934,21 @@ function exportButton(pl) {
 async function listData(pl) {
   if (pl.source === 'manual') return pl;
   if (!pl.text) await fetchPlaylist(pl);
-  const channels = parseM3U(pl.text, pl.url).channels.map(cleanChannel);
-  return { name: pl.name, groups: groupsOf({ channels }), channels };
+  const channels = parsedChannels(pl);
+  return { name: pl.name, epg: pl.epg, groups: groupsOf({ channels }), channels };
 }
 
-async function createManualList(name, { groups = [], channels = [] } = {}) {
+async function saveNewPlaylist(pl) {
+  state.playlists.push(pl);
+  try {
+    await store.savePlaylists(state.playlists);
+  } catch (err) {
+    state.playlists = state.playlists.filter((item) => item !== pl);
+    throw err;
+  }
+}
+
+async function createManualList(name, { groups = [], channels = [], epg = '' } = {}) {
   let finalName = name || t('Mi lista {n}', { n: manualLists().length + 1 });
   const taken = new Set(state.playlists.map((x) => x.name));
   for (let n = 2; taken.has(finalName); n++) finalName = `${name || t('Mi lista')} (${n})`;
@@ -2879,12 +2956,12 @@ async function createManualList(name, { groups = [], channels = [] } = {}) {
     id: store.newId(),
     name: finalName,
     source: 'manual',
+    epg,
     groups: [...groups],
     channels: channels.map(cleanChannel),
     updatedAt: new Date().toISOString()
   };
-  state.playlists.push(pl);
-  await store.savePlaylists(state.playlists);
+  await saveNewPlaylist(pl);
   renderListPicker();
   return pl;
 }
@@ -3045,29 +3122,19 @@ function setAddTab(tab) {
   playlistTodo();
 }
 
-async function addPlaylist({ name, url, text, epg }) {
+async function addPlaylist({ name, url, text, epg, fileName }) {
   const lib = text ? parseLibraryJSON(text) : null;
   if (lib) {
-    const created = await createManualList(name || lib.name || t('Lista importada'), lib);
+    const created = await createManualList(name || lib.name || t('Lista importada'), { ...lib, epg: epg || lib.epg });
     await selectPlaylist(created.id);
     toast(t('«{name}» importada: {n} canales', { name: created.name, n: created.channels.length }));
     return created;
   }
-  const pl = { id: store.newId(), name: name || nameFromUrl(url) || t('Lista {n}', { n: state.playlists.length + 1 }), source: url ? 'url' : 'text', url: url || '', text: text || '', updatedAt: '', epg: epg || '' };
-  if (url) {
-    await fetchPlaylist(pl);
-  } else {
-    pl.updatedAt = new Date().toISOString();
-  }
-  if (looksLikeHlsManifest(pl.text)) {
-    throw new Error(t('Esto parece un stream HLS, no una lista de canales. Añádelo como «Canal».'));
-  }
-  const parsed = parseM3U(pl.text, pl.url);
-  const channels = parsed.channels;
-  if (!channels.length) throw new Error(t('La lista no contiene canales.'));
-  if (!pl.epg && parsed.epg) pl.epg = parsed.epg;
-  state.playlists.push(pl);
-  await store.savePlaylists(state.playlists);
+  const pl = { id: store.newId(), name: name || fileName || nameFromUrl(url) || t('Lista {n}', { n: state.playlists.length + 1 }), source: url ? 'url' : 'text', url: url || '', epg: epg || '' };
+  if (url) await fetchPlaylist(pl);
+  else setPlaylistText(pl, text);
+  const channels = parsedChannels(pl);
+  await saveNewPlaylist(pl);
   await selectPlaylist(pl.id);
   toast(t('«{name}» añadida: {n} canales', { name: pl.name, n: channels.length }));
   return pl;
@@ -3090,9 +3157,8 @@ async function addReceiver({ name, host, user, pass, transcode, radio }) {
     epg: `openwebif:${addr.base}${radio ? '#radio' : ''}`
   };
   await fetchPlaylist(pl);
-  const count = parseM3U(pl.text, pl.url).channels.length;
-  state.playlists.push(pl);
-  await store.savePlaylists(state.playlists);
+  const count = parsedChannels(pl).length;
+  await saveNewPlaylist(pl);
   await selectPlaylist(pl.id);
   toast(t('«{name}» añadido: {n} canales', { name: pl.name, n: count }));
   return pl;
@@ -3116,6 +3182,7 @@ function nameFromUrl(url) {
 }
 
 async function onAddPlaylistClick() {
+  if ($('#btnAddPlaylist').disabled) return;
   showFormError('playlistError', '');
   const name = $('#pName').value.trim();
   const epg = $('#pEpg')?.value?.trim() || '';
@@ -3126,7 +3193,7 @@ async function onAddPlaylistClick() {
       const file = $('#pFile').files[0];
       if (!file) throw new Error(t('Elige un archivo .m3u, .m3u8 o .json.'));
       const text = await file.text();
-      await addPlaylist({ name: name || (parseLibraryJSON(text) ? '' : file.name.replace(/\.(m3u8?|txt|json)$/i, '')), text, epg });
+      await addPlaylist({ name, fileName: file.name.replace(/\.(m3u8?|txt|json)$/i, ''), text, epg });
     } else if (addTab === 'box') {
       await addReceiver({
         name,
@@ -3160,8 +3227,7 @@ async function onAddPlaylistClick() {
 
 async function addSamplePlaylist() {
   const sampleUrl = typeof chrome !== 'undefined' && chrome.runtime?.getURL ? chrome.runtime.getURL('sample/ejemplos.m3u') : 'sample/ejemplos.m3u';
-  const text = await (await fetch(sampleUrl)).text();
-  await addPlaylist({ name: t('Ejemplos (DASH · HLS · MSS · DRM)'), text, url: sampleUrl });
+  await addPlaylist({ name: t('Ejemplos (DASH · HLS · MSS · DRM)'), url: sampleUrl });
 }
 
 // ======================================================================
@@ -3697,6 +3763,7 @@ function showOverlay(title, text, isError = false) {
   $('#overlayText').textContent = text;
   $('#overlay').classList.toggle('error', isError);
   $('#overlayActions').hidden = !(isError && state.current);
+  $('#aceStreamHelp').hidden = !aceStreamId(state.current?.url);
   $('#overlay').hidden = false;
 }
 
@@ -4019,15 +4086,61 @@ function bindEvents() {
     }
   });
 
+  chrome.runtime.getPlatformInfo().then(({ os }) => {
+    const system = { win: 'Windows', mac: 'macOS', linux: 'Linux' }[os];
+    if (system) $('#acePlatform').textContent = ' / ' + system;
+    for (const el of document.querySelectorAll('[data-ace-os]')) el.hidden = el.dataset.aceOs !== os;
+  });
+  const recheck = $('#aceRecheck');
+  async function refreshAceStatus() {
+    if (recheck.disabled) return;
+    recheck.disabled = true;
+    const render = (selector, text, kind) => {
+      for (const el of document.querySelectorAll(selector)) {
+        el.textContent = text;
+        el.dataset.kind = kind;
+      }
+    };
+    render('[data-ace-engine]', t('Comprobando…'), '');
+    render('[data-ace-converter]', '', '');
+    const { version, installed, ffmpeg } = await checkAceStream();
+    const engine = version ? t('En ejecución') + ' · ' + version
+      : installed ? t('Instalado, sin respuesta') : t('Sin respuesta en el puerto 6878');
+    const converter = ffmpeg ? t('Disponible') : ffmpeg === false ? t('Faltan FFmpeg o sus códecs') : t('Conversor no detectado');
+    render('[data-ace-engine]', 'Ace Stream Engine · ' + engine, version ? 'ok' : 'warn');
+    render('[data-ace-converter]', 'FFmpeg · ' + converter, ffmpeg ? 'ok' : 'warn');
+    recheck.disabled = false;
+  }
+  recheck.addEventListener('click', refreshAceStatus);
+  for (const btn of document.querySelectorAll('[data-ace-help]')) {
+    btn.addEventListener('click', () => {
+      $('#aceDialog').showModal();
+      refreshAceStatus();
+    });
+  }
+
   // Detección del tipo mientras se escribe la URL
   const urlHint = $('#fUrlHint');
   const urlHintDefault = () => t('Pega el enlace del vídeo. Suele terminar en .mpd (DASH), .m3u8 (HLS) o /Manifest (Smooth Streaming).');
   const updateUrlHint = () => {
-    const u = $('#fUrl').value.trim();
+    const input = $('#fUrl');
+    let u = input.value.trim();
+    if (/^[a-f0-9]{40}$/i.test(u)) {
+      u = 'acestream://' + u;
+      input.value = u;
+    }
     $('#fName').placeholder = (u && nameFromUrl(u)) || t('Opcional');
+    const id = aceStreamId(u);
+    $('#fAceCheck').hidden = !id;
+    if (id) refreshAceStatus();
     if (!u) { urlHint.textContent = urlHintDefault(); urlHint.dataset.kind = ''; return; }
+    if (id || isAceStream(u)) {
+      urlHint.textContent = id ? t('AceStream requiere Ace Stream Engine en este equipo y usa la red P2P sin el proxy de IP Player.') : invalidAceStreamMessage();
+      urlHint.dataset.kind = id ? 'ok' : 'warn';
+      return;
+    }
     if (!/^https?:\/\//i.test(u)) {
-      urlHint.textContent = t('La URL debe empezar por http:// o https://');
+      urlHint.textContent = t('Pega un enlace HTTP, HTTPS o AceStream');
       urlHint.dataset.kind = 'warn';
       return;
     }
@@ -4174,13 +4287,15 @@ function bindEvents() {
 // ======================================================================
 
 async function main() {
+  // Las reglas de sesión sobreviven a una recarga de la pestaña.
+  await clearHeaderRules().catch(console.warn);
   // Idioma antes de pintar nada: el guardado o, si no hay, el del navegador.
   await setLang((await store.get('ui', {})).lang || detectLang());
   enhanceSelects(); // desplegables propios (antes de registrar los textos a traducir)
   initI18n();
   initTooltips();
   bindEvents();
-  applyUiPrefs();
+  await applyUiPrefs();
   prefs = { ...prefs, ...(await store.getPrefs()) };
   await initPlayer();
   await loadData();

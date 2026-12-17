@@ -1,6 +1,7 @@
 // Service worker: abre el reproductor y añade menús contextuales.
 
 import { fetchAllSavedEpgs } from './js/epg.js';
+import { clearHeaderRules } from './js/headers.js';
 
 const PLAYER_URL = chrome.runtime.getURL('player.html');
 
@@ -88,12 +89,16 @@ chrome.webRequest.onAuthRequired.addListener((details, callback) => {
 async function releaseProxy() {
   const tabs = await chrome.tabs.query({ url: PLAYER_URL + '*' });
   if (tabs.length) return;
+  await chrome.storage.local.remove('proxyAuth');
+  if (!chrome.proxy?.settings) return;
   chrome.proxy.settings.get({}, (d) => {
     if (d?.levelOfControl === 'controlled_by_this_extension') chrome.proxy.settings.clear({ scope: 'regular' });
   });
 }
-chrome.runtime.onStartup.addListener(releaseProxy);
-chrome.tabs.onRemoved.addListener(() => { releaseProxy(); });
+chrome.tabs.onRemoved.addListener((tabId) => {
+  clearHeaderRules(tabId).catch(console.warn);
+  releaseProxy();
+});
 
 chrome.contextMenus.onClicked.addListener((info) => {
   const url = info.linkUrl || info.srcUrl;

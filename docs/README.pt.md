@@ -14,6 +14,8 @@ Reprodutor de listas de reprodução M3U com suporte completo para **DASH**, **H
 
 ## Uso
 
+- **AceStream** requer o [Ace Stream Engine](https://www.acestream.org/) em execução neste computador na porta 6878. Em **Adicionar → Canal**, cole um link `acestream://` ou um ID de conteúdo de 40 dígitos hexadecimais. Nas listas M3U e JSON, use o link completo. O motor processa o tráfego P2P sem passar pelo proxy do IP Player e envia o vídeo em HLS.
+
 - **Listas** (ícone ☰): Adicione uma lista por URL, arquivo local ou colando o texto diretamente. As listas são salvas no armazenamento da extensão e podem ser atualizadas a qualquer momento.
 - **Abrir stream** (ícone 🔗): Reproduza uma URL individual configurando tipo, DRM e cabeçalhos manuais. Também aceita entradas completas de canais M3U com propriedades `#KODIPROP`.
 - **Editar** (ícone lápis): Abre o canal atual no formulário para ajustar chaves, servidor de licenças ou cabeçalhos.

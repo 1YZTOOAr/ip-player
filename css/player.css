@@ -1006,6 +1006,13 @@ select option { background: var(--surface-2); }
 .help-lead { margin: 0; flex: 1; font-size: 13.5px; }
 .help-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; color: var(--text-2); font-size: 13.5px; }
 .help-steps strong { color: var(--text); font-weight: 600; }
+.ace-check, .ace-links { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.ace-check, #aceDialog code { padding: 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; }
+.ace-check .field { flex: 1 1 210px; }
+.ace-check .btn, [data-ace-help] { height: auto; min-height: 34px; white-space: normal; }
+.ace-links a { color: var(--accent-2); font-size: 13px; }
+#aceDialog code { font: 13px var(--mono); user-select: all; overflow-wrap: anywhere; }
+#aceDialog li code { display: block; margin: 8px 0; color: var(--text); }
 svg.inline { width: 15px; height: 15px; vertical-align: -3px; color: var(--text); }
 .shortcuts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 18px; font-size: 13px; color: var(--text-2); }
 .shortcuts > div { display: flex; align-items: center; gap: 10px; min-height: 28px; }

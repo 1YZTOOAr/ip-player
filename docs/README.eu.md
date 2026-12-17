@@ -14,6 +14,8 @@ M3U erreprodukzio-zerrenden erreproduzitzailea **DASH**, **HLS** eta **Smooth St
 
 ## Erabilera
 
+- **AceStream** erabiltzeko, abiarazi [Ace Stream Engine](https://www.acestream.org/) ordenagailu honetan, 6878 atakan. **Gehitu → Kanala** atalean, itsatsi `acestream://` esteka edo 40 karaktere hamaseitarreko edukien IDa. M3U eta JSON zerrendetan, erabili esteka osoa. Motorrak P2P trafikoa IP Player-en proxyrik gabe kudeatzen du eta bideoa HLS bidez bidaltzen du.
+
 - **Zerrendak** (☰ ikonoa): Gehitu zerrenda bat URL bidez, tokiko fitxategi batetik edo testua zuzenean itsatsita. Luzapenean gordetzen dira eta nahi denean eguneratu daitezke.
 - **Ireki stream-a** (🔗 ikonoa): Erreproduzitu URL solte bat mota, DRM eta goiburu pertsonalizatuekin. `#KODIPROP` etiketadun M3U lerroak ere onartzen ditu.
 - **Editatu** (arkatza): Unean erreproduzitzen ari den kanala formularioan irekitzen du gakoak, lizentzia edo goiburuak aldatzeko.

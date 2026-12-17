@@ -21,7 +21,7 @@ export function parseBoxAddress(input, user = '', pass = '') {
   try { u = new URL(raw); } catch (_) { throw new Error(t('Dirección del receptor no válida.')); }
   const box = {
     base: u.origin,
-    host: u.hostname,
+    host: u.hostname.replace(/^\[|\]$/g, ''),
     protocol: u.protocol,
     user: user || decodeURIComponent(u.username || ''),
     pass: pass || decodeURIComponent(u.password || '')
@@ -88,7 +88,7 @@ export function srefKey(sref) {
 /** URL de un stream IPTV metido en el bouquet (campo 11 de la sref, codificado). */
 function embeddedUrl(sref) {
   const f = srefFields(sref);
-  if (f.length > 10 && /^https?%3a/i.test(f[10])) {
+  if (f.length > 10 && /^(?:https?|acestream)%3a/i.test(f[10])) {
     try { return decodeURIComponent(f[10]); } catch (_) { return ''; }
   }
   return '';

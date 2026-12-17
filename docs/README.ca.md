@@ -14,6 +14,8 @@ Reproductor de llistes M3U amb suport complet per a **DASH**, **HLS** i **Smooth
 
 ## Ús
 
+- **AceStream** requereix [Ace Stream Engine](https://www.acestream.org/) en execució en aquest equip al port 6878. A **Afegeix → Canal**, enganxa un enllaç `acestream://` o un ID de contingut de 40 caràcters hexadecimals. A les llistes M3U i JSON, fes servir l’enllaç complet. El motor gestiona el trànsit P2P sense el servidor intermediari d’IP Player i envia el vídeo en HLS.
+
 - **Llistes** (icona ☰): Afegeix una llista per URL, fitxer local o enganxant el text. Es desen a l'extensió i es poden actualitzar en qualsevol moment.
 - **Obrir stream** (icona 🔗): Reprodueix una URL solta amb format, DRM i capçaleres manuals. També accepta entrades directes M3U amb etiquetes `#KODIPROP`.
 - **Editar** (llapis): Obre el canal actual al formulari per modificar claus, servidors de llicència o capçaleres.

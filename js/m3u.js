@@ -6,6 +6,7 @@ import {
   emptyDrm, normalizeSystem, normalizeType, applyLicenseKey, applyKodiDrmJson,
   parseQueryHeaders, canonicalHeader, parseClearKeys
 } from './drm.js';
+import { t } from './i18n.js';
 
 function freshPending() {
   return {
@@ -14,9 +15,22 @@ function freshPending() {
   };
 }
 
-/** ¿Es un M3U con canales (y no un manifiesto HLS)? */
+/** ¿Es un manifiesto HLS en vez de una lista de canales? */
 export function looksLikeHlsManifest(text) {
-  return /#EXT-X-(TARGETDURATION|STREAM-INF|MEDIA-SEQUENCE|MEDIA:|KEY)/.test(text);
+  return /^\s*#EXT-X-(TARGETDURATION|STREAM-INF|MEDIA-SEQUENCE|MEDIA:|KEY)/m.test(text);
+}
+
+/** Valida la descarga antes de sustituir la última lista guardada. */
+export function parseChannelList(text, baseUrl) {
+  if (looksLikeHlsManifest(text)) {
+    throw new Error(t('Esto parece un stream HLS, no una lista de canales. Añádelo como «Canal».'));
+  }
+  if (/^\s*[<{\[]/.test(text) || !/^[ \t]*(?:#(?:EXT|SERVICE)|[^\s#]*[./:])/im.test(text)) {
+    throw new Error(t('No se encontró ninguna entrada válida.'));
+  }
+  const parsed = parseM3U(text, baseUrl);
+  if (!parsed.channels.length) throw new Error(t('La lista no contiene canales.'));
+  return parsed;
 }
 
 function parseExtinf(line) {
@@ -32,13 +46,7 @@ function parseExtinf(line) {
   }
   const attrPart = split >= 0 ? body.slice(0, split) : body;
   const name = split >= 0 ? body.slice(split + 1).trim() : '';
-  const attrs = {};
-  const re = /([\w-]+)\s*=\s*("([^"]*)"|'([^']*)'|([^\s"']+))/g;
-  let m;
-  while ((m = re.exec(attrPart))) {
-    attrs[m[1].toLowerCase()] = m[3] ?? m[4] ?? m[5] ?? '';
-  }
-  return { name, attrs };
+  return { name, attrs: lineAttrs(attrPart) };
 }
 
 function splitKeyValue(s) {
@@ -164,7 +172,7 @@ function parseEnigmaBouquet(text, baseUrl) {
     if (flags & 0x40) { if (name && !/^[-=_.\s]*$/.test(name)) group = name.replace(/^[-=_.\s]+|[-=_.\s]+$/g, ''); return; }
     if (flags & 0x201) return;
     let url = '';
-    if (f.length > 10 && /^https?%3a/i.test(f[10])) {
+    if (f.length > 10 && /^(?:https?|acestream)%3a/i.test(f[10])) {
       try { url = decodeURIComponent(f[10]); } catch (_) { url = ''; }
     } else if (boxHost && f.length >= 10) {
       url = `http://${boxHost}:8001/${f.slice(0, 10).join(':')}:`;

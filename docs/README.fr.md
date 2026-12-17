@@ -14,6 +14,8 @@ Lecteur de listes de lecture M3U avec prise en charge complète de **DASH**, **H
 
 ## Utilisation
 
+- **AceStream** nécessite [Ace Stream Engine](https://www.acestream.org/) sur cet ordinateur, sur le port 6878. Dans **Ajouter → Chaîne**, collez un lien `acestream://` ou un identifiant de contenu de 40 caractères hexadécimaux. Utilisez le lien complet dans les listes M3U et JSON. Le moteur gère le trafic P2P sans passer par le proxy d’IP Player et transmet la vidéo en HLS.
+
 - **Listes de lecture** (icône ☰) : Ajoutez une liste par URL, fichier local ou en collant directement le texte brut. Elles sont enregistrées dans l'extension et peuvent être rafraîchies à tout moment.
 - **Ouvrir un flux** (icône 🔗) : Lisez une URL individuelle avec type, DRM et en-têtes configurables manuellement. Accepte également les entrées M3U brutes au format `#KODIPROP`.
 - **Modifier** (icône crayon) : Ouvre le canal en cours de lecture dans le formulaire pour ajuster les clés, les licences ou les en-têtes.

@@ -31,7 +31,7 @@ let dbPromise = null;
 
 function openDb() {
   if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
+  dbPromise = new Promise((resolve) => {
     if (!('indexedDB' in globalThis)) { resolve(null); return; }
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = (e) => {
@@ -505,7 +505,7 @@ export async function clearEpg() {
  * @param {string} url
  * @param {object} [opts]
  */
-export async function loadEpgFromUrl(url, { name = '', silent = false, merge = false } = {}) {
+export async function loadEpgFromUrl(url, { name = '', merge = false } = {}) {
   const cleanUrl = String(url || '').trim();
   if (!cleanUrl) throw new Error(t('URL de EPG vacía'));
 
@@ -763,7 +763,7 @@ export async function fetchAllSavedEpgs({ force = false } = {}) {
   await persistToDb(memoryEpg);
 
   try {
-    chrome.runtime.sendMessage({ type: 'epg-updated' });
+    await chrome.runtime.sendMessage({ type: 'epg-updated' });
   } catch (_) {}
 
   return getEpgStats();

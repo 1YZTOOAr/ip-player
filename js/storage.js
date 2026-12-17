@@ -41,20 +41,23 @@ export async function getPlaylists() {
 
 /** Guarda el índice de listas sin el texto; el texto de cada lista solo si ha cambiado. */
 export async function savePlaylists(list) {
-  const writes = {};
+  const writes = { playlists: [] };
   const ids = new Set();
-  for (const p of list) {
-    ids.add(p.id);
-    if (p.source !== 'manual' && savedText.get(p.id) !== p.text) {
-      writes[TEXT_KEY(p.id)] = p.text || '';
-      savedText.set(p.id, p.text);
+  for (const { text, ...meta } of list) {
+    writes.playlists.push(meta);
+    ids.add(meta.id);
+    if (meta.source !== 'manual' && savedText.get(meta.id) !== text) {
+      writes[TEXT_KEY(meta.id)] = text || '';
     }
   }
-  writes.playlists = list.map(({ text, ...meta }) => meta);
   const removed = [...savedText.keys()].filter((id) => !ids.has(id));
-  removed.forEach((id) => savedText.delete(id));
   await area.set(writes);
+  for (const id of ids) {
+    const key = TEXT_KEY(id);
+    if (Object.hasOwn(writes, key)) savedText.set(id, writes[key]);
+  }
   if (removed.length) await area.remove(removed.map(TEXT_KEY));
+  removed.forEach((id) => savedText.delete(id));
 }
 export const getFavorites = () => get('favorites', []);
 export const saveFavorites = (list) => set('favorites', list);

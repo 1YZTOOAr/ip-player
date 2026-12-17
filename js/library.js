@@ -21,7 +21,7 @@ export function cleanChannel(c) {
     url: String(c.url || '').trim(),
     group: String(c.group || '').trim(),
     logo: c.logo || '',
-    tvgId: c.tvgId || '',
+    tvgId: String(c.tvgId ?? ''),
     chno: c.chno || '',
     type: c.type || '',
     engine: c.engine || '',
@@ -47,10 +47,10 @@ export function groupsOf(list) {
 }
 
 const KODI_SYSTEM = { clearkey: 'clearkey', widevine: 'com.widevine.alpha', playready: 'com.microsoft.playready' };
-const MANIFEST = { dash: 'mpd', hls: 'hls', mss: 'ism' };
+const MANIFEST = { dash: 'mpd', hls: 'hls', mss: 'ism', ts: 'ts', progressive: 'mp4' };
 const VLC = { 'User-Agent': 'http-user-agent', Referer: 'http-referrer', Origin: 'http-origin', Cookie: 'http-cookie' };
 
-const attr = (v) => String(v).replace(/"/g, "'");
+const attr = (v) => String(v).replace(/"/g, "'").replace(/[\r\n]+/g, ' ');
 const query = (obj) => Object.entries(obj).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
 
 /** Genera un M3U con toda la configuración de cada canal. */
@@ -117,13 +117,14 @@ export function toJSON(list) {
  * @returns {{name:string, groups:string[], channels:object[]}|null}
  */
 export function parseLibraryJSON(text) {
-  const t = String(text || '').trim();
-  if (!t.startsWith('{') && !t.startsWith('[')) return null;
+  const raw = String(text || '').trim();
+  if (!raw.startsWith('{') && !raw.startsWith('[')) return null;
   let data;
-  try { data = JSON.parse(t); } catch (_) { return null; }
+  try { data = JSON.parse(raw); } catch { throw new Error(t('No se encontró ninguna entrada válida.')); }
   const channels = Array.isArray(data) ? data : data.channels;
-  if (!Array.isArray(channels)) return null;
-  const clean = channels.filter((c) => c && c.url).map(cleanChannel);
+  const clean = Array.isArray(channels)
+    ? channels.filter((c) => typeof c?.url === 'string' && c.url.trim() && !/[\r\n]/.test(c.url.trim())).map(cleanChannel)
+    : [];
   if (!clean.length) throw new Error(t('El JSON no contiene canales con URL.'));
   const list = { name: Array.isArray(data) ? '' : String(data.name || ''), epg: data.epg ? String(data.epg) : '', groups: [], channels: clean };
   list.groups = Array.isArray(data.groups) ? data.groups.map(String) : [];

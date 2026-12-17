@@ -17,6 +17,7 @@ export const KEY_SYSTEMS = {
 };
 
 import { t } from './i18n.js';
+import { isAceStream } from './acestream.js';
 
 export const MIME = {
   dash: 'application/dash+xml',
@@ -30,6 +31,7 @@ export const TYPE_LABEL = {
   mss: 'Smooth Streaming',
   progressive: 'Progresivo',
   ts: 'MPEG-TS',
+  acestream: 'AceStream',
   auto: 'Auto'
 };
 
@@ -70,12 +72,14 @@ export function isTsUrl(url) {
   if (/^[a-z]+:\/\/[^/]+\/(?:[0-9a-f]+:){9}/i.test(base)) return true;
   // OpenWebIF: /web/stream?ref=…, /file?file=…ts
   if (/\/web\/stream$/i.test(base) && /(^|&)ref=/i.test(query)) return true;
-  if (/\/file$/i.test(base) && /file=[^&]*\.ts/i.test(decodeURIComponent(query))) return true;
+  if (/\/file$/i.test(base) && /file=[^&]*\.ts/i.test(safeDecode(query))) return true;
+  if (/\/ace\/getstream$/i.test(base)) return true;
   return false;
 }
 
 /** Detecta el tipo de stream por la URL (o usa la pista explícita). */
 export function detectType(url, hint) {
+  if (isAceStream(url)) return 'acestream';
   const forced = normalizeType(hint);
   if (forced) return forced;
   const path = String(url || '').toLowerCase().split('#')[0];

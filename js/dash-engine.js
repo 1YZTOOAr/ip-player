@@ -5,7 +5,7 @@
 /* global dashjs */
 
 import { bytesToBase64, cencKeys } from './drm.js';
-import { t as tx, locale } from './i18n.js';
+import { t as tx } from './i18n.js';
 import { ensureUrl } from './proxy.js';
 
 const FORBIDDEN = new Set(['user-agent', 'referer', 'origin', 'cookie', 'host', 'connection', 'content-length']);

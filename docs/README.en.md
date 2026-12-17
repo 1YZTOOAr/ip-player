@@ -14,6 +14,8 @@ M3U playlist player with full support for **DASH**, **HLS**, and **Smooth Stream
 
 ## Usage
 
+- **AceStream** requires [Ace Stream Engine](https://www.acestream.org/) running locally on port 6878. In **Add → Channel**, paste an `acestream://` link or a 40-character hexadecimal content ID. Use the full link in M3U and JSON playlists. The engine handles P2P traffic outside the IP Player proxy and delivers HLS to the player.
+
 - **Playlists** (☰ icon): Add a playlist via URL, local file, or direct raw text paste. Lists are persisted inside extension storage and can be refreshed anytime.
 - **Open Stream** (🔗 icon): Play a standalone stream URL with custom type, DRM, and HTTP headers. Also accepts raw M3U `#KODIPROP` channel entries.
 - **Edit** (pencil icon): Open the currently playing channel in the form to adjust keys, license server, or headers.

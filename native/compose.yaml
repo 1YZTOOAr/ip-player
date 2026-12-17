@@ -1,0 +1,7 @@
+name: ip-player
+services:
+  engine:
+    image: jopsis/acestream@sha256:5460eda6198e436dfa28ee070ea6bbe775aaebc5435ef48aa773625b5912c8db
+    container_name: ip-player-acestream
+    ports:
+      - "127.0.0.1:6878:6878"

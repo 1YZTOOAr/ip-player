@@ -106,7 +106,7 @@ export class TsEngine {
       this.failed = true;
       this.lastIssue = describeTsError(type, detail, info);
       console.warn('mpegts.js', type, detail, info);
-      this.onError(this.lastIssue);
+      this.onError(this.lastIssue, type);
       this.destroy();
     });
     p.on(mpegts.Events.MEDIA_INFO, (info) => {

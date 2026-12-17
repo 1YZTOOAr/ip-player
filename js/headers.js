@@ -2,9 +2,13 @@
 // fetch() no permite fijar User-Agent, Referer, Origin ni Cookie, así que se
 // reescriben con reglas de sesión limitadas a peticiones hechas por esta extensión.
 
-const STREAM_RULE_ID = 1;
-const LICENSE_RULE_ID = 2;
 const RESOURCE_TYPES = ['xmlhttprequest', 'media', 'other'];
+
+// Chrome usa IDs de regla positivos de 32 bits. Reservamos dos por pestaña.
+function ruleIds(tabId) {
+  const first = 2 * (tabId % 1_000_000_000) + 1;
+  return [first, first + 1];
+}
 
 function toHeaderOps(headers) {
   return Object.entries(headers || {})
@@ -21,27 +25,28 @@ function toHeaderOps(headers) {
 export async function applyHeaderRules(streamHeaders, licenseUrl, licenseHeaders) {
   if (!chrome?.declarativeNetRequest) return;
   const addRules = [];
-  const initiatorDomains = [chrome.runtime.id];
+  const { id } = await chrome.tabs.getCurrent();
+  const ids = ruleIds(id);
+  const condition = { tabIds: [id], initiatorDomains: [chrome.runtime.id], resourceTypes: RESOURCE_TYPES };
 
   const streamOps = toHeaderOps(withOrigin(streamHeaders));
   if (streamOps.length) {
     addRules.push({
-      id: STREAM_RULE_ID,
+      id: ids[0],
       priority: 1,
       action: { type: 'modifyHeaders', requestHeaders: streamOps },
-      condition: { initiatorDomains, resourceTypes: RESOURCE_TYPES }
+      condition
     });
   }
 
   const licenseOps = toHeaderOps(licenseHeaders);
   if (licenseUrl && licenseOps.length) {
     addRules.push({
-      id: LICENSE_RULE_ID,
+      id: ids[1],
       priority: 2,
       action: { type: 'modifyHeaders', requestHeaders: licenseOps },
       condition: {
-        initiatorDomains,
-        resourceTypes: RESOURCE_TYPES,
+        ...condition,
         // '|' ancla al inicio; '*' y '^' son comodines en urlFilter.
         urlFilter: '|' + licenseUrl.replace(/[|]/g, '*')
       }
@@ -49,7 +54,7 @@ export async function applyHeaderRules(streamHeaders, licenseUrl, licenseHeaders
   }
 
   await chrome.declarativeNetRequest.updateSessionRules({
-    removeRuleIds: [STREAM_RULE_ID, LICENSE_RULE_ID],
+    removeRuleIds: ids,
     addRules
   });
 }
@@ -63,9 +68,9 @@ function withOrigin(headers) {
   return h;
 }
 
-export async function clearHeaderRules() {
+export async function clearHeaderRules(tabId) {
   if (!chrome?.declarativeNetRequest) return;
   await chrome.declarativeNetRequest.updateSessionRules({
-    removeRuleIds: [STREAM_RULE_ID, LICENSE_RULE_ID]
+    removeRuleIds: ruleIds(tabId ?? (await chrome.tabs.getCurrent()).id)
   });
 }

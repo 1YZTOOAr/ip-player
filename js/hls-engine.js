@@ -10,7 +10,7 @@
 
 import { parseClearKeys, toHex, ANY_KID, base64ToBytes, bytesToBase64 } from './drm.js';
 import { sameLang } from './controls.js';
-import { t as tx, locale } from './i18n.js';
+import { t as tx } from './i18n.js';
 import { ensureUrl } from './proxy.js';
 
 const FORBIDDEN = new Set(['user-agent', 'referer', 'origin', 'cookie', 'host', 'connection', 'content-length']);

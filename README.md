@@ -12,6 +12,26 @@ Reproductor de listas M3U con soporte para **DASH**, **HLS** y **Smooth Streamin
 2. Pulsa **Cargar descomprimida** y elige esta carpeta.
 3. Pulsa el icono de la extensión para abrir el reproductor.
 
+## AceStream
+
+Consulta el **[tutorial de instalación para Google Chrome en Windows, macOS y Linux](docs/AceStream.md)**. En el reproductor, abre **Ayuda → Guía → Instalar y comprobar AceStream** para ver los pasos de tu sistema y verificar el motor y el conversor sin abrir un canal. También verás el estado al pegar un enlace en **Añadir canal**.
+
+1. Inicia el [motor de Ace Stream](https://docs.acestream.net/products/) en Windows o Linux. En macOS puedes usar [Docker con la imagen comunitaria de jopsis](docs/AceStream.md#macos). IP Player comprueba el [puerto local 6878](https://docs.acestream.net/developers/connect-to-engine/).
+2. En **Añadir → Canal**, pega `acestream://` seguido de los 40 caracteres hexadecimales del ID de contenido. También puedes pegar solo el ID. Deja el tipo y el motor en automático.
+3. Pulsa **Solo reproducir** o guarda el canal. Si el motor estaba apagado, arráncalo y pulsa **Reintentar**.
+
+En listas M3U y JSON, usa el enlace completo `acestream://…`. Los favoritos, el historial y las exportaciones conservan ese enlace. IP Player solicita al motor la [salida HLS](https://docs.acestream.net/developers/start-playback/) y la reproduce con Shaka. Si el canal en directo falla con HLS, prueba **Opciones avanzadas → Tipo → MPEG-TS en directo**.
+
+Ace Stream Engine gestiona la conexión P2P fuera del proxy de IP Player. Puede compartir datos con otros participantes de la red.
+
+### Conversión automática en Chrome para Windows, macOS y Linux
+
+Si Chrome no puede decodificar el canal, IP Player puede usar FFmpeg para convertirlo a H.264 y AAC en este equipo. Durante la conversión se muestra **AceStream · FFmpeg**. Puede aumentar el uso de CPU.
+
+Para configurar el conversor en otro equipo, instala Node.js 22 o posterior y FFmpeg con `libx264` en el PATH. Desde la carpeta de la extensión, ejecuta `node native/install.mjs` y recarga IP Player en `chrome://extensions`. Repite la instalación si mueves la carpeta de la extensión o cambia la ruta de FFmpeg.
+
+El permiso `nativeMessaging` permite que Chrome abra el auxiliar registrado para el usuario actual y el ID de esta extensión. El auxiliar recibe el vídeo desde el motor local y lo sirve en una dirección temporal de `127.0.0.1`. Al cambiar de canal o cerrar la reproducción se detiene. Para quitarlo, ejecuta `node native/install.mjs --remove`.
+
 ## Uso
 
 - **Listas** (icono ☰): añade una lista por URL, archivo local o pegando el texto. Se guardan en la extensión y se pueden actualizar.
