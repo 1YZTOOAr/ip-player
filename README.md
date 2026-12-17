@@ -6,6 +6,8 @@
 
 Reproductor de listas M3U con soporte para **DASH**, **HLS** y **Smooth Streaming (ISM/ISML)**, con DRM **ClearKey**, **Widevine** y servidores de licencias. Usa [Shaka Player](https://github.com/shaka-project/shaka-player) 4.16, [dash.js](https://github.com/Dash-Industry-Forum/dash.js) 5.3 para MSS en directo [hls.js](https://github.com/video-dev/hls.js) 1.5 para HLS FairPlay/SAMPLE-AES con clave y [mpegts.js](https://github.com/xqq/mpegts.js) 1.7 para MPEG-TS en directo (receptores Enigma2/OpenWebIF), todos incluidos en `lib/` sin dependencias remotas.
 
+![Inicio de IP Player con accesos rápidos y navegación por listas](docs/Inicio.png)
+
 ## Instalación
 
 1. Abre `chrome://extensions` y activa el **Modo de desarrollador**.
@@ -34,12 +36,18 @@ El permiso `nativeMessaging` permite que Chrome abra el auxiliar registrado para
 
 ## Uso
 
+En **Inicio** puedes buscar por nombre o categoría en todas tus listas guardadas. Si seleccionas una lista, la búsqueda se limita a esa lista. En ventanas estrechas, abre el selector de listas para ir a **Inicio**, **Favoritos** o **Historial**.
+
+El botón **A–Z** ordena los canales visibles sin modificar las listas. Vuelve a pulsarlo para recuperar los bloques y la edición por arrastre. La **luna** de la barra superior permite detener la reproducción en 15, 30, 45, 60 o 90 minutos. El temporizador se mantiene al cambiar de canal y se cancela al cerrar el reproductor o la pestaña.
+
+Desde **Añadir → Abrir enlace** puedes probar un canal sin guardarlo. En la primera pantalla también tienes acceso directo a la configuración de AceStream. Para cambiar el tema de temporada, abre **Ajustes** o **Ayuda → Opciones**.
+
 - **Listas** (icono ☰): añade una lista por URL, archivo local o pegando el texto. Se guardan en la extensión y se pueden actualizar.
 - **Abrir stream** (icono 🔗): reproduce una URL suelta con tipo, DRM y cabeceras manuales. También acepta pegar una entrada M3U con `#KODIPROP`.
 - **Editar** (lápiz): abre el canal actual en el formulario para cambiar las claves, la licencia o las cabeceras.
 - **Controles propios**, iguales en Shaka y dash.js: calidad (botón con la resolución actual o ⚙ → Calidad), audio, subtítulos, velocidad, barra de progreso con DVR en directo, indicador «EN DIRECTO», volumen, imagen en imagen y pantalla completa.
 - **Listas propias** (☰ → *Crear lista propia*): crea listas a mano y organízalas en categorías (crear, renombrar, borrar, mover y reordenar canales). Para guardar un canal en una de tus listas, usa el botón de carpeta de la barra inferior o «Guardar en lista» en el formulario. Cualquier lista, también las de URL, se puede **descargar en M3U** (con `#KODIPROP`, `#EXTVLCOPT` y `#EXTHTTP`: DRM, claves y cabeceras ya configurados, válido para Kodi, TiviMate o VLC) o **en JSON**, que se vuelve a importar como lista editable. Las listas por URL también se pueden copiar como lista propia.
-- **Ayuda integrada**: guía rápida la primera vez (y desde el botón ?), etiquetas emergentes con su atajo en todos los botones (mantén pulsado en móvil), mensajes de error con «Reintentar» y «Revisar el stream», y opción de texto más grande.
+- **Ayuda integrada** incluye una guía rápida que puedes iniciar cuando quieras, etiquetas con atajos, mensajes de error con «Reintentar» y «Revisar el stream», y una opción de texto más grande.
 - **Idiomas y subtítulos**: si el stream trae varias pistas, ⚙ → *Audio* y ⚙ → *Subtítulos* las listan con su idioma y detalles (5.1, audiodescripción, CC, forzados). El botón **CC** activa o desactiva los subtítulos. El idioma elegido se recuerda para los siguientes canales, y por defecto se usa el del navegador. Funciona con WebVTT, TTML y CEA-608 en DASH, HLS y Smooth Streaming, con los dos motores.
 - **Reproductor arriba y canales en bloques debajo**: una fila por categoría (más Favoritos y Vistos recientemente), chips para filtrar por categoría, búsqueda y mini reproductor flotante al bajar por la página.
 - **Dos vistas** (botón de vista de la barra superior, atajo `V`, o ? → *Opciones* → *Vista*):
@@ -157,6 +165,8 @@ Añadir → *Lista M3U* → pestaña **Receptor**: escribe la IP del receptor (V
 ## Licencia
 
 Este proyecto está bajo la licencia [Creative Commons Atribución-NoComercial-CompartirIgual 4.0 Internacional (CC BY-NC-SA 4.0)](LICENSE).
+
+La tipografía [Manrope](https://fonts.google.com/specimen/Manrope) se incluye localmente bajo la [SIL Open Font License 1.1](assets/Manrope-OFL.txt).
 - **Atribución requerida (BY)**: Se debe otorgar el crédito correspondiente a **Francesc Xavier Rosselló Encinas**.
 - **No comercial (NC)**: Queda terminantemente prohibida la venta, comercialización o monetización de este software, tanto de forma directa como indirecta.
 - **Modificaciones con Compartir Igual (SA)**: Se permiten modificaciones y bifurcaciones siempre que se distribuya cualquier obra derivada bajo exactamente esta misma licencia estricta y no comercial.

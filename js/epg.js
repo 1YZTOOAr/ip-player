@@ -14,6 +14,7 @@ const DB_VERSION = 1;
 const STORE_META = 'meta';
 const STORE_PROGRAMS = 'programs';
 const STORE_CHANNELS = 'channels';
+const SAMPLE_GUIDE = new URL('../sample/guia.xml.gz', import.meta.url).href;
 
 /** Estado del EPG en memoria para acceso síncrono ultra-rápido */
 let memoryEpg = {
@@ -102,8 +103,9 @@ function decodeXmlEntities(str) {
  * Analizador XMLTV optimizado: procesa <channel> y <programme>.
  * Tolera ampersands sin escapar comunes en EPGs de IPTV.
  * @param {string} xmlText
+ * @param {string} [source] URL de origen para identificar la guía de demostración
  */
-export function parseXmltv(xmlText) {
+export function parseXmltv(xmlText, source = '') {
   const channels = new Map();
   const programs = new Map();
   const categories = new Set();
@@ -176,6 +178,19 @@ export function parseXmltv(xmlText) {
     list.sort((a, b) => a.start - b.start);
   }
 
+  // La muestra cubre cinco días, desde ayer hasta tres días después de hoy.
+  if (source === SAMPLE_GUIDE && programs.size) {
+    const first = Math.min(...Array.from(programs.values(), list => list[0].start));
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const offset = yesterday.setHours(0, 0, 0, 0) - first;
+    for (const list of programs.values()) {
+      for (const p of list) {
+        p.start += offset;
+        p.stop += offset;
+      }
+    }
+  }
   return { channels, programs, categories };
 }
 
@@ -517,7 +532,7 @@ export async function loadEpgFromUrl(url, { name = '', merge = false } = {}) {
 
   const buffer = await res.arrayBuffer();
   const xmlText = await decompressGzip(buffer);
-  const parsed = parseXmltv(xmlText);
+  const parsed = parseXmltv(xmlText, cleanUrl);
 
   if (!parsed.programs.size && !parsed.channels.size) {
     throw new Error(t('El archivo XMLTV no contiene canales ni programas válidos.'));
@@ -652,7 +667,7 @@ export async function fetchAllSavedEpgs({ force = false } = {}) {
       const rawUrls = String(pl.epg).split(',');
       for (const raw of rawUrls) {
         const u = raw.trim();
-        if (/^https?:\/\//i.test(u) && !sourcesMap.has(`url:${u}`)) {
+        if ((u === SAMPLE_GUIDE || /^https?:\/\//i.test(u)) && !sourcesMap.has(`url:${u}`)) {
           sourcesMap.set(`url:${u}`, { type: 'url', url: u, name: pl.name || u });
         }
       }
@@ -710,7 +725,7 @@ export async function fetchAllSavedEpgs({ force = false } = {}) {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const buffer = await res.arrayBuffer();
       const xmlText = await decompressGzip(buffer);
-      const parsed = parseXmltv(xmlText);
+      const parsed = parseXmltv(xmlText, src.url);
       if (parsed?.programs?.size || parsed?.channels?.size) {
         return { src, parsed };
       }

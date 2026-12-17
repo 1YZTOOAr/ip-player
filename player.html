@@ -6,10 +6,8 @@
   <meta name="color-scheme" content="dark">
   <title>IP Player</title>
   <link rel="icon" href="icons/icon32.png">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
   <link rel="stylesheet" href="css/player.css">
+  <link rel="stylesheet" href="css/library.css">
   <script defer src="lib/iso_boxer.min.js"></script>
   <script defer src="lib/shaka-player.ui.js"></script>
   <script type="module" src="js/player.js"></script>
@@ -17,6 +15,10 @@
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <defs>
+      <symbol id="i-home" viewBox="0 0 24 24"><path d="M3.5 10 12 3l8.5 7v9a2 2 0 0 1-2 2H15v-7H9v7H5.5a2 2 0 0 1-2-2Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><g stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></g></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 13A9.2 9.2 0 1 1 11 3a8 8 0 0 0 10 10Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+      <symbol id="i-cast" viewBox="0 0 24 24"><g stroke="currentColor" stroke-linecap="round" stroke-width="1.8"><path d="M4.3 4.3a11 11 0 0 0 0 15.4m15.4 0a11 11 0 0 0 0-15.4M7.5 7.5a6.4 6.4 0 0 0 0 9m9 0a6.4 6.4 0 0 0 0-9"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/></g></symbol>
       <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z" fill="currentColor"/></symbol>
       <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/><rect x="13.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/></symbol>
       <symbol id="i-skip-prev" viewBox="0 0 24 24"><path d="M7 6v12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M18 6.7v10.6a.8.8 0 0 1-1.2.7L9.6 12.7a.8.8 0 0 1 0-1.4l7.2-5.3a.8.8 0 0 1 1.2.7z" fill="currentColor"/></symbol>
@@ -59,10 +61,10 @@
     <!-- ============ Barra superior ============ -->
     <header class="topbar">
       <div class="topbar-start">
-      <div class="brand">
-        <img src="icons/icon48.png" alt="" width="26" height="26">
+      <button class="brand" type="button" data-library="__home__" aria-label="Inicio">
+        <svg viewBox="0 0 36 36" aria-hidden="true"><path fill="currentColor" d="M8 6q0-5.8 5-3l19 11.6q5 3.4 0 6.8L13 33q-5 2.8-5-3v-6l11-6-11-6Z"/><path fill="#ffb360" d="m2 12 10 6-10 6Z"/></svg>
         <span class="brand-name">IP Player</span>
-      </div>
+      </button>
       <button class="list-picker" id="btnListPicker" type="button" aria-haspopup="menu" aria-expanded="false" data-tip="Cambiar de lista">
         <span class="lp-text"><span class="lp-kicker">Lista</span><span class="lp-value" id="listPickerValue">Favoritos</span></span>
         <svg class="lp-caret"><use href="#i-down"/></svg>
@@ -75,6 +77,8 @@
         <kbd>/</kbd>
       </label>
       <div class="topbar-actions">
+        <time id="clock"></time>
+        <button class="icon-btn" id="btnSleep" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Temporizador" data-tip="Temporizador"><svg><use href="#i-moon"/></svg><span id="sleepLeft"></span></button>
         <button class="btn nav-btn" id="btnToggleEpg" type="button" data-tip="Guía TV (programación de canales)" data-kbd="G"><svg><use href="#i-guide"/></svg><span class="hide-sm">Guía TV</span></button>
         <button class="btn primary" id="btnAdd" type="button" aria-haspopup="menu" aria-expanded="false" data-tip="Añadir un canal, una categoría o una lista" data-kbd="N"><svg><use href="#i-plus"/></svg><span class="hide-sm">Añadir</span></button>
         <button class="icon-btn" id="btnLayout" type="button" data-tip="Cambiar de vista: bloques o lista lateral" data-kbd="V" aria-label="Cambiar de vista"><svg><use href="#i-sidebar"/></svg></button>
@@ -83,6 +87,23 @@
         <button class="icon-btn" id="btnHelp" type="button" data-tip="Ayuda, guía rápida y atajos" data-kbd="?" aria-label="Ayuda"><svg><use href="#i-help"/></svg></button>
       </div>
     </header>
+
+    <nav class="library" id="library" aria-label="Biblioteca">
+      <button type="button" data-library="__home__"><svg><use href="#i-home"/></svg>Inicio</button>
+      <button type="button" data-library="__favorites__"><svg><use href="#i-star"/></svg>Favoritos<span class="nav-count" id="favCount"></span></button>
+      <button type="button" data-library="__recents__"><svg><use href="#i-clock"/></svg>Historial</button>
+      <button type="button" id="navGuide" data-kbd="G"><svg><use href="#i-guide"/></svg>Guía TV</button>
+      <div class="library-heading">
+        <span>Tus listas</span>
+        <button type="button" id="navAdd" aria-label="Añadir lista M3U" data-tip="Añadir lista M3U"><svg><use href="#i-plus"/></svg></button>
+      </div>
+      <div id="libraryLists"></div>
+      <div class="library-footer">
+        <button type="button" id="navManage"><svg><use href="#i-list"/></svg>Gestionar listas</button>
+        <button type="button" id="navSettings"><svg><use href="#i-gear"/></svg>Ajustes</button>
+        <button type="button" id="navHelp"><svg><use href="#i-help"/></svg>Ayuda</button>
+      </div>
+    </nav>
 
     <!-- ============ Vista lateral: canales en una columna ============ -->
     <aside class="side" id="side" aria-label="Canales" hidden>
@@ -250,26 +271,38 @@
         <div class="browse-body" id="browseBody"></div>
 
         <div class="welcome" id="emptyList" hidden>
-          <h2 class="welcome-title">Empieza a ver tus canales</h2>
-          <p class="welcome-text">Añade una lista M3U de tu proveedor o crea la tuya con los canales y categorías que quieras.</p>
+          <div class="panorama">
+            <div class="eyebrow"><svg><use href="#i-cast"/></svg>Bienvenido a IP Player</div>
+            <h1>Tus canales, <br>en un solo lugar.</h1>
+            <p>Añade una lista M3U de tu proveedor o crea la tuya con los canales y categorías que quieras.</p>
+            <div class="first-actions">
+              <button class="btn primary" id="btnEmptyAdd" type="button"><svg><use href="#i-plus"/></svg>Añadir lista M3U</button>
+              <button class="btn" id="btnEmptySample" type="button"><svg><use href="#i-play"/></svg>Probar con ejemplos</button>
+            </div>
+          </div>
+          <h2>Accesos rápidos</h2>
           <div class="welcome-options">
-            <button class="welcome-card" id="btnEmptyAdd" type="button">
-              <span class="welcome-ico"><svg><use href="#i-list"/></svg></span>
-              <span class="welcome-card-title">Añadir lista M3U</span>
-              <span class="welcome-card-text">Desde un enlace, un archivo o pegando el texto.</span>
+            <button class="welcome-card" id="btnDirect" type="button">
+              <span class="welcome-ico"><svg><use href="#i-link"/></svg></span>
+              <span class="welcome-card-title">Abrir enlace</span>
+              <span class="welcome-card-text">Reproduce una URL sin guardarla.</span>
             </button>
             <button class="welcome-card" id="btnEmptyCreate" type="button">
               <span class="welcome-ico"><svg><use href="#i-folder-plus"/></svg></span>
               <span class="welcome-card-title">Crear mi lista</span>
               <span class="welcome-card-text">Organiza tus canales en categorías a tu gusto.</span>
             </button>
-            <button class="welcome-card" id="btnEmptySample" type="button">
-              <span class="welcome-ico"><svg><use href="#i-play"/></svg></span>
-              <span class="welcome-card-title">Probar con ejemplos</span>
-              <span class="welcome-card-text">Canales públicos en DASH, HLS, Smooth Streaming y DRM.</span>
+            <button class="welcome-card" data-ace-help type="button">
+              <span class="welcome-ico"><svg><use href="#i-cast"/></svg></span>
+              <span class="welcome-card-title">AceStream</span>
+              <span class="welcome-card-text">Instalar y comprobar AceStream</span>
+            </button>
+            <button class="welcome-card" id="btnEmptyTour" type="button">
+              <span class="welcome-ico"><svg><use href="#i-guide"/></svg></span>
+              <span class="welcome-card-title">Ver guía rápida</span>
+              <span class="welcome-card-text">Conoce el reproductor paso a paso.</span>
             </button>
           </div>
-          <button class="btn ghost" id="btnEmptyTour" type="button"><svg><use href="#i-help"/></svg>Ver guía rápida</button>
         </div>
       </section>
 

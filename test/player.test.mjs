@@ -125,10 +125,15 @@ test('Reconoce los formatos y tolera escapes incorrectos en una URL', () => {
   assert.equal(parseBoxAddress('[::1]:8080').host, '::1');
 });
 
-test('La guía de ejemplo se puede leer comprimida', async () => {
-  const data = await readFile(new URL('../sample/guia.xml.gz', import.meta.url));
-  const guide = parseXmltv(await decompressGzip(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)));
-  assert.ok(guide.programs.get('angel-dash').length);
+test('Solo la guía de ejemplo incluida se ajusta al día actual', async () => {
+  const file = new URL('../sample/guia.xml.gz', import.meta.url);
+  const data = await readFile(file);
+  const xml = await decompressGzip(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+  const original = parseXmltv(xml, 'https://example.org/sample/guia.xml.gz');
+  assert.equal(original.programs.get('bbb-hls')[0].start, Date.UTC(2026, 10, 7));
+  const guide = parseXmltv(xml, file.href);
+  const now = Date.now();
+  assert.ok(guide.programs.get('angel-dash').some(p => p.start <= now && p.stop > now));
 });
 
 test('El proxy conserva el puerto explícito y descarta puertos inválidos', () => {

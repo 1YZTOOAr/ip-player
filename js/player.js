@@ -32,6 +32,10 @@ import {
 const $ = (sel) => document.querySelector(sel);
 const typeLabel = (type) => t(TYPE_LABEL[type] || 'Auto');
 const FAV_ID = '__favorites__';
+const HOME_ID = '__home__';
+const RECENT_ID = '__recents__';
+const sectionName = () => state.activeId === HOME_ID ? t('Inicio') : state.activeId === RECENT_ID ? t('Historial')
+  : state.activeId === FAV_ID ? t('Favoritos') : activeList()?.name || '';
 const RECENT_MAX = 16;
 // Cabeceras que fetch() no deja fijar: se aplican con declarativeNetRequest.
 const FORBIDDEN = new Set(['user-agent', 'referer', 'origin', 'cookie', 'host', 'connection', 'content-length']);
@@ -42,6 +46,7 @@ const state = {
   activeId: null,
   channels: [],
   filtered: [],
+  alphabetical: false,
   group: '',
   query: '',
   current: null,
@@ -421,6 +426,7 @@ function showPlayer() {
 /** Detiene la reproducción y vuelve a ocultar el reproductor. */
 async function stopPlayback() {
   const token = ++loadToken;
+  setSleepTimer(0);
   stopConversion();
   state.current = null;
   clearHeaderRules().catch(console.warn);
@@ -732,13 +738,20 @@ function countOf(pl) {
 }
 
 async function selectPlaylist(id, { refresh = false, keepGroup = false } = {}) {
+  if (state.activeId !== id) state.alphabetical = false;
   state.activeId = id;
   if (!keepGroup) state.group = '';
-  if (id === FAV_ID) {
+  if (id === HOME_ID) {
+    // Inicio consulta únicamente las listas guardadas, sin descargar cada URL al navegar.
+    state.channels = state.playlists.flatMap(pl => pl.source === 'manual' ? channelsOf(pl) : pl.text ? parsedChannels(pl) : []);
+    if (!state.channels.length) state.channels = [...state.favorites];
+  } else if (id === RECENT_ID) {
+    state.channels = state.recents;
+  } else if (id === FAV_ID) {
     state.channels = state.favorites.map((c, i) => ({ ...c, id: `fav${i}`, favIndex: i }));
   } else {
     const pl = state.playlists.find((p) => p.id === id);
-    if (!pl) return selectPlaylist(FAV_ID);
+    if (!pl) return selectPlaylist(HOME_ID);
     if (pl.source === 'manual') {
       state.channels = channelsOf(pl);
     } else {
@@ -862,9 +875,9 @@ const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toL
 
 /** Canales visibles (para anterior / siguiente): portada en orden de bloques. */
 function computeFiltered() {
-  const q = norm(state.query);
+  const q = norm(state.query.trim());
   const g = state.group;
-  if (!g && !q) {
+  if (!g && !q && !state.alphabetical) {
     state.filtered = [...buckets().values()].flat();
     return;
   }
@@ -873,6 +886,10 @@ function computeFiltered() {
     if (q && !norm(c.name).includes(q) && !norm(c.group).includes(q)) return false;
     return true;
   });
+  if (state.alphabetical) {
+    const collator = new Intl.Collator(locale(), { numeric: true, sensitivity: 'base' });
+    state.filtered.sort((a, b) => collator.compare(a.name, b.name));
+  }
 }
 
 const favKey = (c) => `${c.url}|${c.name}`;
@@ -898,27 +915,20 @@ async function toggleFavorite(channel) {
   store.saveFavorites(state.favorites).catch(() => {});
   renderListPicker();
   renderNowPlaying();
+  if (state.activeId === HOME_ID) return selectPlaylist(HOME_ID, { keepGroup: true });
   if (state.activeId === FAV_ID) {
     state.channels = state.favorites.map((c, i) => ({ ...c, id: `fav${i}`, favIndex: i }));
     renderBrowse({ preserve: true });
     return;
   }
-  // Sin repintar la página: estrellas de ese canal y bloque de Favoritos.
+  // Actualiza las estrellas sin repintar toda la lista.
   for (const card of document.querySelectorAll(`.card[data-key="${CSS.escape(key)}"]`)) {
     const star = card.querySelector('.card-fav');
     star.classList.toggle('on', on);
     star.dataset.tip = t(on ? 'Quitar de favoritos' : 'Añadir a favoritos');
     star.setAttribute('aria-label', star.dataset.tip);
   }
-  const body = $('#browseBody');
-  const old = body.querySelector('.block[data-block="fav"]');
-  const homeMode = !state.group && !state.query.trim();
-  if (!homeMode) return;
-  if (!state.favorites.length) { old?.remove(); return; }
-  const block = blockEl({ id: 'fav', title: t('Favoritos'), icon: 'i-star', items: state.favorites, layout: 'row', more: () => selectPlaylist(FAV_ID) });
-  if (old) old.replaceWith(block);
-  else body.prepend(block);
-  markPlaying();
+  if (isSide()) renderSide();
 }
 
 function pushRecent(channel) {
@@ -926,9 +936,13 @@ function pushRecent(channel) {
   const copy = cleanChannel(channel);
   state.recents = [copy, ...state.recents.filter((c) => favKey(c) !== favKey(copy))].slice(0, RECENT_MAX);
   store.set('recents', state.recents).catch(() => {});
+  // Mantén estable el orden de salto entre canales mientras se consulta el historial.
+  if (state.activeId === RECENT_ID) return;
   // Actualiza solo la fila de recientes, sin repintar el resto de la página.
   const old = document.querySelector('#browseBody .block[data-block="recents"]');
-  if (old) {
+  if (!old && state.activeId === HOME_ID && !state.group && !state.query && !state.alphabetical && !isSide()) {
+    renderBrowse({ preserve: true });
+  } else if (old) {
     old.replaceWith(blockEl({ id: 'recents', title: t('Vistos recientemente'), icon: 'i-refresh', items: state.recents, layout: 'row', clear: true }));
     markPlaying();
   }
@@ -1111,16 +1125,51 @@ const menuLabel = (menu, text) => menu.appendChild(el('div', 'pop-group', text))
 // ---------- Selector de lista ----------
 
 function renderListPicker() {
-  $('#listPickerValue').textContent = state.activeId === FAV_ID ? t('Favoritos') : activeList()?.name || t('Favoritos');
+  $('#listPickerValue').textContent = sectionName();
+  $('#favCount').textContent = state.favorites.length || '';
+  const lists = $('#libraryLists');
+  lists.replaceChildren();
+  for (const pl of state.playlists) {
+    const b = el('button');
+    b.type = 'button';
+    b.dataset.library = pl.id;
+    b.title = pl.name;
+    b.append(iconEl(pl.source === 'url' ? 'i-link' : 'i-list'), el('span', 'nav-name', pl.name));
+    const n = countOf(pl);
+    if (n != null) b.append(el('span', 'nav-count', String(n)));
+    lists.append(b);
+  }
+  if (!lists.childElementCount) {
+    const b = el('button', 'nav-create');
+    b.append(iconEl('i-folder-plus'), document.createTextNode(t('Crear mi lista')));
+    b.addEventListener('click', () => createListFlow());
+    lists.append(b);
+  }
+  syncLibrary();
+}
+
+function syncLibrary() {
+  const guide = state.view === 'epg';
+  for (const btn of document.querySelectorAll('#library [data-library], #navGuide')) {
+    const selected = guide ? btn.id === 'navGuide' : btn.dataset.library === state.activeId;
+    if (selected) btn.setAttribute('aria-current', 'page');
+    else btn.removeAttribute('aria-current');
+  }
+}
+
+function openSection(id) {
+  if (state.view === 'epg') toggleEpgView(false);
+  $('#search').value = state.query = '';
+  $('#main').scrollTop = 0;
+  return selectPlaylist(id);
 }
 
 function buildListMenu() {
   const menu = $('#listMenu');
   menu.replaceChildren();
-  menuItem(menu, {
-    icon: 'i-star', label: t('Favoritos'), sub: t('{n} canales', { n: state.favorites.length }),
-    checked: state.activeId === FAV_ID, onClick: () => selectPlaylist(FAV_ID)
-  });
+  for (const [id, icon, label] of [[HOME_ID, 'i-home', t('Inicio')], [FAV_ID, 'i-star', t('Favoritos')], [RECENT_ID, 'i-clock', t('Historial')]]) {
+    menuItem(menu, { icon, label, checked: state.activeId === id, onClick: () => openSection(id) });
+  }
   if (state.playlists.length) menuLabel(menu, t('Tus listas'));
   for (const pl of state.playlists) {
     const n = countOf(pl);
@@ -1130,7 +1179,7 @@ function buildListMenu() {
       label: pl.name,
       sub: n != null ? `${t('{n} canales', { n })} · ${kind}` : kind,
       checked: state.activeId === pl.id,
-      onClick: () => selectPlaylist(pl.id)
+      onClick: () => openSection(pl.id)
     });
   }
   menuSep(menu);
@@ -1213,6 +1262,7 @@ function buildAddMenu() {
     menu.appendChild(b);
   };
   opt('i-link', t('Canal'), t('Pega el enlace de un stream (.m3u8, .mpd, Manifest)'), () => openAddChannel({ group: state.group && state.group !== NO_GROUP ? state.group : '' }));
+  opt('i-play', t('Abrir enlace'), t('Reproduce una URL sin guardarla.'), () => openStreamDialog(null));
   opt('i-folder-plus', t('Categoría'), pl?.source === 'manual' ? t('Nueva categoría en «{name}»', { name: pl.name }) : t('Para organizar tus listas propias'), () => openCategoryDialog());
   opt('i-list', t('Lista M3U'), t('Desde un enlace, un archivo o pegando el texto'), openAddPlaylist);
   opt('i-edit', t('Lista propia'), t('Vacía, para crear tus categorías y canales'), () => createListFlow());
@@ -1416,8 +1466,7 @@ function showIdle() {
 }
 
 function renderSide() {
-  const pl = activeList();
-  $('#sideTitle').textContent = state.activeId === FAV_ID ? t('Favoritos') : (pl?.name || '');
+  $('#sideTitle').textContent = sectionName();
 
   // Categorías en un desplegable (se rehace solo si cambian)
   const names = groupNames();
@@ -1840,7 +1889,7 @@ function renderBrowseNow({ animate = false, preserve = false } = {}) {
   gridObserver = null;
   body.dataset.animate = animate && !matchMedia('(prefers-reduced-motion: reduce)').matches ? '1' : '';
 
-  const onboarding = !state.playlists.length && !state.favorites.length;
+  const onboarding = state.activeId === HOME_ID && !state.playlists.length && !state.favorites.length && !state.query.trim();
   $('#emptyList').hidden = !onboarding;
   $('#browse').dataset.onboarding = onboarding ? '1' : '';
   renderBrowseHead();
@@ -1851,13 +1900,13 @@ function renderBrowseNow({ animate = false, preserve = false } = {}) {
 
   const q = state.query.trim();
   const manual = isManualActive();
-  if (q || state.group) {
+  if (q || state.group || state.alphabetical) {
     if (!state.filtered.length && !(manual && state.group && !q)) {
       body.appendChild(emptyBlock(q ? t('Sin resultados para «{q}»', { q }) : t('Esta categoría está vacía'), q ? t('Prueba con otro nombre o revisa la ortografía.') : ''));
       return;
     }
-    const title = q ? t('Resultados ({n})', { n: state.filtered.length }) : groupLabel(state.group);
-    body.appendChild(blockEl({ id: q ? 'results' : `g:${state.group}`, title, group: q ? null : state.group, items: state.filtered, layout: 'grid', editable: manual && !q }));
+    const title = q ? t('Resultados ({n})', { n: state.filtered.length }) : state.group ? groupLabel(state.group) : t('Todos los canales');
+    body.appendChild(blockEl({ id: q ? 'results' : `g:${state.group}`, title, group: q ? null : state.group, items: state.filtered, layout: 'grid', editable: manual && !q && !state.alphabetical }));
   } else {
     renderHome(body, manual);
   }
@@ -1872,10 +1921,16 @@ function renderBrowseNow({ animate = false, preserve = false } = {}) {
 
 function renderHome(body, manual) {
   const blocks = [];
-  if (state.activeId !== FAV_ID && state.favorites.length) {
+  if (state.activeId === RECENT_ID) {
+    body.append(state.recents.length
+      ? blockEl({ id: 'history', title: t('Vistos recientemente'), icon: 'i-clock', items: state.channels, layout: 'grid', clear: true })
+      : emptyBlock(t('Historial'), t('Aquí aparecerán los canales que reproduzcas.')));
+    return;
+  }
+  if (state.activeId === HOME_ID && state.playlists.length && state.favorites.length) {
     blocks.push({ id: 'fav', title: t('Favoritos'), icon: 'i-star', items: state.favorites, layout: 'row', more: () => selectPlaylist(FAV_ID) });
   }
-  if (state.recents.length) {
+  if (state.activeId === HOME_ID && state.recents.length) {
     blocks.push({ id: 'recents', title: t('Vistos recientemente'), icon: 'i-refresh', items: state.recents, layout: 'row', clear: true });
   }
   const groups = buckets();
@@ -1937,7 +1992,7 @@ function renderBrowseHead() {
   const pl = activeList();
   const fav = state.activeId === FAV_ID;
   const title = $('#browseTitle');
-  title.value = fav ? t('Favoritos') : pl?.name || '';
+  title.value = sectionName();
   title.readOnly = pl?.source !== 'manual';
   title.tabIndex = title.readOnly ? -1 : 0;
   if (title.readOnly) delete title.dataset.tip;
@@ -1953,6 +2008,19 @@ function renderBrowseHead() {
 
   const actions = $('#browseActions');
   actions.replaceChildren();
+  if (state.activeId !== RECENT_ID && (state.channels.length > 1 || state.alphabetical)) {
+    const sort = el('button', 'btn sm sort-name', 'A–Z');
+    sort.type = 'button';
+    sort.dataset.tip = t('Orden alfabético');
+    sort.setAttribute('aria-label', sort.dataset.tip);
+    sort.setAttribute('aria-pressed', String(state.alphabetical));
+    sort.addEventListener('click', () => {
+      state.alphabetical = !state.alphabetical;
+      renderBrowse({ animate: true });
+      $('#browseActions .sort-name')?.focus({ preventScroll: true });
+    });
+    actions.appendChild(sort);
+  }
   if (pl?.source === 'manual') {
     const add = el('button', 'btn primary sm');
     add.type = 'button';
@@ -2140,6 +2208,7 @@ function blockEl({ id, title, icon, group = null, items, layout, editable = fals
     tools.appendChild(iconButton('i-trash', t('Borrar el historial de vistos'), async () => {
       state.recents = [];
       await store.set('recents', []);
+      if (state.activeId === RECENT_ID) return selectPlaylist(RECENT_ID);
       renderBrowse({ preserve: true });
     }));
   }
@@ -2887,7 +2956,7 @@ function renderPlaylistManager() {
         try {
           await fetchPlaylist(pl);
           renderPlaylistManager();
-          if (state.activeId === pl.id) await selectPlaylist(pl.id, { keepGroup: true });
+          if (state.activeId === pl.id || state.activeId === HOME_ID) await selectPlaylist(state.activeId, { keepGroup: true });
         } catch (err) { showFormError('managerError', t('Error al actualizar: {msg}', { msg: err.message })); }
       }));
     }
@@ -2906,7 +2975,7 @@ function renderPlaylistManager() {
       state.playlists = state.playlists.filter((p) => p.id !== pl.id);
       await store.savePlaylists(state.playlists);
       renderPlaylistManager();
-      if (state.activeId === pl.id) await selectPlaylist(state.playlists[0]?.id || FAV_ID);
+      if (state.activeId === pl.id || state.activeId === HOME_ID) await selectPlaylist(HOME_ID);
       else { renderListPicker(); renderBrowse({ preserve: true }); }
     }));
     ul.appendChild(li);
@@ -2987,6 +3056,7 @@ async function saveManual(pl) {
   pl.groups = groupsOf(pl);
   await store.savePlaylists(state.playlists);
   renderListPicker();
+  if (state.activeId === HOME_ID) return selectPlaylist(HOME_ID, { keepGroup: true });
   if (state.activeId === pl.id) {
     state.channels = channelsOf(pl);
     if (state.group && !groupNames().includes(state.group)) state.group = '';
@@ -3342,6 +3412,7 @@ function updateNowPlayingEpg() {
 function toggleEpgView(forced) {
   const nextView = typeof forced === 'boolean' ? (forced ? 'epg' : 'browse') : (state.view === 'epg' ? 'browse' : 'epg');
   state.view = nextView;
+  syncLibrary();
   const isEpg = nextView === 'epg';
   $('#browse').hidden = isEpg;
   $('#epgView').hidden = !isEpg;
@@ -3355,7 +3426,6 @@ function toggleEpgView(forced) {
 const EPG_SLOT_WIDTH = 110;
 const EPG_SLOTS_TOTAL = 48;
 const EPG_TIMELINE_WIDTH = EPG_SLOT_WIDTH * EPG_SLOTS_TOTAL;
-const EPG_CH_CELL_WIDTH = 220;
 
 function renderEpgView() {
   const stats = getEpgStats();
@@ -3463,7 +3533,7 @@ function renderEpgGrid() {
     const nowPct = (now - fromMs) / (toMs - fromMs);
     const nowLine = el('div', 'epg-now-line');
     nowLine.id = 'epgNowLine';
-    nowLine.style.left = `${EPG_CH_CELL_WIDTH + nowPct * EPG_TIMELINE_WIDTH}px`;
+    nowLine.style.left = `calc(var(--channel-width) + ${nowPct * EPG_TIMELINE_WIDTH}px)`;
     grid.appendChild(nowLine);
   }
 
@@ -3489,7 +3559,7 @@ function renderEpgGrid() {
 
     const row = el('div', 'epg-row');
 
-    const chCell = el('div', 'epg-ch-cell');
+    const chCell = el('button', 'epg-ch-cell');
     chCell.title = t('Reproducir {name}', { name: ch.name });
     chCell.addEventListener('click', () => {
       play(ch);
@@ -3515,7 +3585,7 @@ function renderEpgGrid() {
       const width = Math.max(28, ((pStop - pStart) / (toMs - fromMs)) * EPG_TIMELINE_WIDTH);
 
       const isLive = now >= p.start && now < p.stop;
-      const card = el('div', 'epg-prog-card' + (isLive ? ' live' : ''));
+      const card = el('button', 'epg-prog-card' + (isLive ? ' live' : ''));
       card.style.left = `${left}px`;
       card.style.width = `${width - 3}px`;
       card.title = `${p.title} (${formatTime(new Date(p.start))} - ${formatTime(new Date(p.stop))})`;
@@ -3549,7 +3619,8 @@ function renderEpgGrid() {
 
 function scrollToEpgNow() {
   const container = $('#epgContainer');
-  if (!container) return;
+  const corner = container?.querySelector('.epg-ruler-corner');
+  if (!corner || container.hidden) return;
   const dayStart = new Date(state.epgDate);
   dayStart.setHours(0, 0, 0, 0);
   const fromMs = dayStart.getTime();
@@ -3558,7 +3629,8 @@ function scrollToEpgNow() {
   if (now >= fromMs && now <= toMs) {
     const pct = (now - fromMs) / (toMs - fromMs);
     const targetLeft = pct * EPG_TIMELINE_WIDTH;
-    container.scrollTo({ left: Math.max(0, targetLeft - container.clientWidth / 3), behavior: 'smooth' });
+    const visible = container.clientWidth - corner.offsetWidth;
+    container.scrollTo({ left: Math.max(0, targetLeft - visible / 3), behavior: 'smooth' });
   }
 }
 
@@ -3572,7 +3644,7 @@ function updateEpgNowLine() {
   const now = Date.now();
   if (now >= fromMs && now <= toMs) {
     const pct = (now - fromMs) / (toMs - fromMs);
-    line.style.left = `${EPG_CH_CELL_WIDTH + pct * EPG_TIMELINE_WIDTH}px`;
+    line.style.left = `calc(var(--channel-width) + ${pct * EPG_TIMELINE_WIDTH}px)`;
     line.hidden = false;
   } else {
     line.hidden = true;
@@ -3804,7 +3876,11 @@ function openTour() {
   hideTooltip();
   closePop();
   $('#main').scrollTo({ top: 0 });
-  startTour(TOUR_STEPS.map((s) => ({ ...s, title: t(s.title), text: t(s.text) })), { onDone: () => store.patchState({ tourDone: true }) });
+  const rail = $('#library').offsetWidth;
+  startTour(TOUR_STEPS.map((s) => ({
+    ...s, title: t(s.title), text: t(s.text),
+    target: rail && s.target === '#btnListPicker' ? '#library' : rail && s.target === '#btnHelp' ? '#navHelp' : s.target
+  })), { onDone: () => store.patchState({ tourDone: true }) });
 }
 
 function openHelp() {
@@ -3874,7 +3950,7 @@ async function applyUiPrefs(patch) {
   if (patch) await store.set('ui', ui);
   setSideCollapsed(!!ui.sideCollapsed);
   setLayout(ui.layout);
-  uiTheme = { theme: ui.theme || 'auto', snow: ui.snow !== false, faces: { ...(ui.faces || {}) } };
+  uiTheme = { theme: ui.theme || 'none', snow: ui.snow !== false, faces: { ...(ui.faces || {}) } };
   syncTheme();
   renderFaceSlots();
   $('#optFacesWrap').hidden = resolveTheme(uiTheme.theme) !== '29n';
@@ -3923,7 +3999,49 @@ function osdFor(key) {
   }
 }
 
+let sleepUntil = 0;
+let sleepTimeout;
+function updateClock() {
+  $('#clock').textContent = formatTime(new Date());
+  $('#sleepLeft').textContent = sleepUntil ? Math.max(1, Math.ceil((sleepUntil - Date.now()) / 60000)) + ' min' : '';
+}
+
+function setSleepTimer(minutes) {
+  clearTimeout(sleepTimeout);
+  sleepUntil = minutes ? Date.now() + minutes * 60000 : 0;
+  if (minutes) {
+    sleepTimeout = setTimeout(() => {
+      if (state.current) stopPlayback();
+      else setSleepTimer(0);
+    }, minutes * 60000);
+  }
+  updateClock();
+}
+
 function bindEvents() {
+  updateClock();
+  setInterval(updateClock, 10000);
+  $('#btnSleep').addEventListener('click', e => {
+    const btn = e.currentTarget;
+    if (pop?.anchor === btn) return closePop();
+    const menu = $('#ctxMenu');
+    menu.replaceChildren();
+    menuLabel(menu, t('Detener reproducción en'));
+    for (const n of [15, 30, 45, 60, 90]) {
+      menuItem(menu, { icon: 'i-moon', label: n + ' min', onClick: () => setSleepTimer(n) });
+    }
+    if (sleepUntil) menuItem(menu, { icon: 'i-close', label: t('Cancelar'), onClick: () => setSleepTimer(0) });
+    showPop(menu, btn, { align: 'end', focus: e.detail === 0 });
+  });
+  $('#app').addEventListener('click', e => {
+    const section = e.target.closest('[data-library]');
+    if (section) openSection(section.dataset.library);
+  });
+  $('#navGuide').addEventListener('click', () => toggleEpgView());
+  $('#navManage').addEventListener('click', openManager);
+  $('#navHelp').addEventListener('click', openHelp);
+  $('#navAdd').addEventListener('click', openAddPlaylist);
+  $('#btnDirect').addEventListener('click', () => openStreamDialog(null));
   // Barra superior
   const listBtn = $('#btnListPicker');
   $('#listMenu')._render = buildListMenu;
@@ -3940,6 +4058,7 @@ function bindEvents() {
   $('#search').addEventListener('input', (e) => {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
+      if (state.view === 'epg' && $('#search').value) toggleEpgView(false);
       const was = state.query;
       state.query = e.target.value;
       renderBrowse({ animate: !was && !!state.query });
@@ -4176,6 +4295,7 @@ function bindEvents() {
     setDialogView(d, tab, { back });
     segSelect('#helpTabs', tab);
   };
+  $('#navSettings').addEventListener('click', () => { openHelp(); setHelpTab('prefs'); });
   for (const b of document.querySelectorAll('#helpTabs [data-tab]')) b.addEventListener('click', () => setHelpTab(b.dataset.tab));
   $('#helpTabs').addEventListener('keydown', (e) => {
     const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
@@ -4342,10 +4462,9 @@ async function main() {
 
   const saved = await store.getState();
   if ((await store.get('ui', {})).beginner === undefined && !saved.tourDone) await applyUiPrefs({ beginner: true });
-  state.activeId = saved.playlistId && (saved.playlistId === FAV_ID || state.playlists.some((p) => p.id === saved.playlistId))
-    ? saved.playlistId
-    : (state.playlists[0]?.id || FAV_ID);
-  await selectPlaylist(state.activeId);
+  const previous = saved.playlistId === FAV_ID && !state.favorites.length && !state.playlists.length
+    ? HOME_ID : saved.playlistId;
+  await selectPlaylist(previous || HOME_ID);
   if (saved.group && groupNames().includes(saved.group)) {
     state.group = saved.group;
     renderBrowse();
@@ -4368,8 +4487,6 @@ async function main() {
   }
   if (params.size) history.replaceState(null, '', location.pathname);
 
-  // Primera vez: guía rápida
-  if (!saved.tourDone && !params.size) setTimeout(() => { if (!document.querySelector('dialog[open]')) openTour(); }, 700);
 }
 
 main().catch((err) => {
